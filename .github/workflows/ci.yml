@@ -48,9 +48,16 @@ jobs:
             [ -e "$file" ] || continue
             ruby -c "$file"
           done
-      - name: style the tap
-        # every download url here is a release asset, so a livecheck cannot be `url :stable`,
-        # and that one cop is the only thing the private forge forces us to skip
+      - name: tap the workspace
         run: |
           brew tap nathandaven/tap "$GITHUB_WORKSPACE"
-          brew style --except FormulaAudit/LivecheckUrlSymbol nathandaven/tap
+          brew trust nathandaven/tap
+      - name: style the tap
+        # every download url here is a release asset, so a `strategy :git` livecheck over ssh can
+        # never be `url :stable`, and that one cop is the only thing the forge forces us to skip
+        run: brew style --except FormulaAudit/LivecheckUrlSymbol nathandaven/tap
+      - name: audit each formula
+        run: |
+          for formula in Formula/*.rb; do
+            brew audit --strict "nathandaven/tap/$(basename "$formula" .rb)"
+          done
