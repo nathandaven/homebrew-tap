@@ -38,9 +38,10 @@ function tapFor(
     pullRequests?: { head: string; url: string }[]
     checks?: string[]
     settled?: string[]
+    clean?: string[]
   } = {},
 ): MemoryTap {
-  const { formula, pullRequests, checks, settled } = options
+  const { formula, pullRequests, checks, settled, clean } = options
   return new MemoryTap({
     files: {
       "packages/widget.json": JSON.stringify(manifest(host)),
@@ -50,6 +51,7 @@ function tapFor(
     pullRequests,
     ...(checks ? { checks } : {}),
     ...(settled ? { settled } : {}),
+    ...(clean ? { clean } : {}),
   })
 }
 
@@ -174,6 +176,24 @@ test("the pull request body says github merges once the checks pass", async (t) 
   assert.match(body, /Native auto-merge is on, so GitHub squash-merges it once `action` and `formula` pass on `main`/)
   assert.match(body, /`auto-merge: false`/)
   assert.equal(body.includes("never merges"), false)
+})
+
+test("a pull request github calls clean is squashed on the spot", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { clean: ["https://example.test/pull/1"] })
+  const lines: string[] = []
+  await runRelease({
+    packageName: "widget",
+    tag: "v0.1.7",
+    tap,
+    releaseToken: RELEASE_TOKEN,
+    log: (line) => lines.push(line),
+  })
+
+  assert.deepEqual(tap.merges, ["https://example.test/pull/1"])
+  assert.match(lines.join("\n"), /squashed https:\/\/example\.test\/pull\/1 directly, because GitHub reported it already clean/)
 })
 
 test("a repeated run finds auto-merge already on and leaves it alone", async (t) => {

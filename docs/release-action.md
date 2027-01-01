@@ -13,7 +13,7 @@ The action knows nothing about how the release was built. It reads what a projec
 5. Renders the template into the path the manifest names, either `Formula/<package>.rb` or `Casks/<package>.rb`.
 6. Compares the result with the file already on the tap. No difference means nothing to do. An older version than the tap carries stops the run, so a package only moves forward.
 7. Commits to `release/<package>-<version>`, and opens a pull request, or updates the one already open on that branch. The action owns this branch and resets it to the default branch before each changed run. Put review changes in the manifest or template, not in direct commits to the release branch.
-8. Turns on native squash auto-merge for that pull request unless `auto-merge: false` was passed. GitHub merges once the required checks pass, and the action never merges or polls.
+8. Turns on native squash auto-merge unless `auto-merge: false` was passed. GitHub merges once the checks pass, and an already clean pull request is squashed through the merge endpoint instead.
 
 ## Inputs
 
@@ -22,7 +22,7 @@ The action knows nothing about how the release was built. It reads what a projec
 - `tap-token` (required) is what writes the branch and opens the pull request on the tap.
 - `release-token` is optional. It reads the release and downloads its assets when the forge requires authentication. Leave it empty for a public release.
 - `tap-repository` is the tap to write to, `nathandaven/homebrew-tap` by default.
-- `auto-merge` turns on native squash auto-merge for the release pull request, `true` by default. Pass `false` to review and merge by hand.
+- `auto-merge` turns on native squash auto-merge, `true` by default. Pass `false` to review and merge by hand.
 
 ## Outputs
 
@@ -32,9 +32,11 @@ The action knows nothing about how the release was built. It reads what a projec
 
 ## Permissions
 
-`tap-token` needs Contents: read and write and Pull requests: read and write on this tap. It also needs Administration: read, which the branch protection lookup uses, and Contents and Pull requests alone leave that call at 403. A classic token takes `repo`.
+`tap-token` needs Contents: read and write and Pull requests: read and write on this tap. It also needs Administration: read, because the branch protection lookup answers 403 without it. A classic token takes `repo`.
 
-Two settings decide the mutation, and a run reads both first. Settings, General, Pull requests must allow auto-merge. `main` must require exactly the `action` and `formula` checks. A run stops with a message naming what is missing, before the pull request exists. A repeated run reads the current auto-merge state first, so an enabled pull request is left alone.
+Two settings are read first. The repository must allow auto-merge under Settings, General, Pull requests, and `main` must require exactly the `action` and `formula` checks. Either one missing stops the run early. A repeated run leaves an enabled pull request alone.
+
+The fallback is narrow. Only `Pull request is in clean status` sends the run to `PUT /repos/<owner>/<repo>/pulls/<number>/merge` with `merge_method: squash` and the same headline and body, and branch protection still applies there. Any other refusal stays fatal. The log names `already`, `enabled` or `merged`.
 
 `release-token` only reads. On GitHub, pass the workflow's own `GITHUB_TOKEN` with `permissions: contents: read`, and pass nothing at all for a public repository. On Forgejo, make a token with `read:repository` on the release repository and keep it in that project's secrets.
 

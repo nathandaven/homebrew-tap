@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net"
 import { fileURLToPath } from "node:url"
 
 import { AUTO_MERGE_CHECKS } from "../src/release.ts"
-import type { AutoMergeOptions, PackageManifest, PullRequest, TapFile, WritableTap } from "../src/release.ts"
+import type { AutoMergeOptions, AutoMergeState, PackageManifest, PullRequest, TapFile, WritableTap } from "../src/release.ts"
 
 /** A request the mock service saw */
 export interface MockRequest {
@@ -310,22 +310,33 @@ export class MemoryTap implements WritableTap {
   readonly writes: { path: string; content: string; branch: string; message: string }[] = []
   readonly branches: string[] = []
   readonly autoMerge: AutoMergeRequest[] = []
+  readonly merges: string[] = []
   readonly checks: string[]
   private readonly settled: Set<string>
+  private readonly clean: Set<string>
 
   /**
-   * @param options the starting files, open pull requests, required checks and settled pull requests
+   * @param options the starting files, open pull requests, required checks, settled pull requests,
+   * and pull requests github reports as already clean
    */
-  constructor({ files = {}, pullRequests = [], checks = [...AUTO_MERGE_CHECKS], settled = [] }: {
+  constructor({
+    files = {},
+    pullRequests = [],
+    checks = [...AUTO_MERGE_CHECKS],
+    settled = [],
+    clean = [],
+  }: {
     files?: Record<string, string>
     pullRequests?: OpenPullRequest[]
     checks?: string[]
     settled?: string[]
+    clean?: string[]
   } = {}) {
     this.files = new Map(Object.entries(files))
     this.pullRequests = [...pullRequests]
     this.checks = [...checks]
     this.settled = new Set(settled)
+    this.clean = new Set(clean)
   }
 
   /**
@@ -398,15 +409,17 @@ export class MemoryTap implements WritableTap {
   }
 
   /**
-   * Records an auto-merge request, and answers whether it was already on.
+   * Records an auto-merge request, and answers how the pull request came to be settled.
    * @param pullRequest the pull request to settle
    * @param options the commit headline and body
-   * @returns whether auto-merge was already on for it
+   * @returns how it settled, which a clean pull request takes as a squash
    */
-  async enableAutoMerge(pullRequest: PullRequest, options: AutoMergeOptions): Promise<boolean> {
+  async enableAutoMerge(pullRequest: PullRequest, options: AutoMergeOptions): Promise<AutoMergeState> {
     this.autoMerge.push({ url: pullRequest.url, ...options })
-    if (this.settled.has(pullRequest.url)) return true
+    if (this.settled.has(pullRequest.url)) return "already"
     this.settled.add(pullRequest.url)
-    return false
+    if (!this.clean.has(pullRequest.url)) return "enabled"
+    this.merges.push(pullRequest.url)
+    return "merged"
   }
 }

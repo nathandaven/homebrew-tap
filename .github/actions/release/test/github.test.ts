@@ -414,12 +414,12 @@ test("enableAutoMerge reads the state and then asks for a squash merge", async (
   })
   t.after(() => api.service.close())
 
-  const alreadyEnabled = await api.tap.enableAutoMerge(
+  const result = await api.tap.enableAutoMerge(
     { url: "https://github.com/nathandaven/homebrew-tap/pull/7" },
     { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
   )
 
-  assert.equal(alreadyEnabled, false)
+  assert.equal(result, "enabled")
   assert.equal(calls.length, 2)
 
   const state = calls[0]
@@ -448,19 +448,133 @@ test("enableAutoMerge leaves a pull request that already asked for auto-merge", 
   })
   t.after(() => api.service.close())
 
-  const alreadyEnabled = await api.tap.enableAutoMerge(
+  const result = await api.tap.enableAutoMerge(
     { url: "https://github.com/nathandaven/homebrew-tap/pull/7", number: 7 },
     { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
   )
 
   // one query is all a repeated run costs, and the mutation never goes out
-  assert.equal(alreadyEnabled, true)
+  assert.equal(result, "already")
   assert.equal(calls, 1)
+})
+
+test("enableAutoMerge squashes a pull request github already calls clean", async (t) => {
+  const puts: { path: string; body: Record<string, unknown> }[] = []
+  const api = await startApi({
+    "POST /graphql": (request) => {
+      const body = JSON.parse(request.body) as { query: string }
+      if (body.query.startsWith("mutation")) {
+        return { body: JSON.stringify({ errors: [{ message: "Pull request is in clean status" }] }) }
+      }
+      return { body: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_id", autoMergeRequest: null } } } }) }
+    },
+    "PUT /repos/nathandaven/homebrew-tap/pulls/7/merge": (request) => {
+      puts.push({ path: request.path, body: JSON.parse(request.body) as Record<string, unknown> })
+      return { body: JSON.stringify({ merged: true, message: "Pull Request successfully merged" }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  const state = await api.tap.enableAutoMerge(
+    { url: "https://github.com/nathandaven/homebrew-tap/pull/7", number: 7 },
+    { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
+  )
+
+  assert.equal(state, "merged")
+  assert.deepEqual(puts, [
+    {
+      path: "/repos/nathandaven/homebrew-tap/pulls/7/merge",
+      body: {
+        merge_method: "squash",
+        commit_title: "bump widget to 0.1.7",
+        commit_message: "verified release assets and ci checks",
+      },
+    },
+  ])
+})
+
+test("enableAutoMerge never merges on any other graphql refusal", async (t) => {
+  const api = await startApi({
+    "POST /graphql": (request) => {
+      const body = JSON.parse(request.body) as { query: string }
+      if (body.query.startsWith("mutation")) {
+        return { body: JSON.stringify({ errors: [{ message: "Pull request is not mergeable" }] }) }
+      }
+      return { body: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_id", autoMergeRequest: null } } } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await assert.rejects(
+    api.tap.enableAutoMerge(
+      { url: "https://github.com/nathandaven/homebrew-tap/pull/7", number: 7 },
+      { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
+    ),
+    /Pull request is not mergeable/,
+  )
+  assert.equal(api.service.requests.some((request) => request.method === "PUT"), false)
+})
+
+test("enableAutoMerge never merges when another message rides along with the clean status", async (t) => {
+  const api = await startApi({
+    "POST /graphql": (request) => {
+      const body = JSON.parse(request.body) as { query: string }
+      if (body.query.startsWith("mutation")) {
+        return {
+          body: JSON.stringify({
+            errors: [{ message: "Pull request is in clean status" }, { message: "Something else broke" }],
+          }),
+        }
+      }
+      return { body: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_id", autoMergeRequest: null } } } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await assert.rejects(
+    api.tap.enableAutoMerge(
+      { url: "https://github.com/nathandaven/homebrew-tap/pull/7", number: 7 },
+      { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
+    ),
+    /Something else broke/,
+  )
+  assert.equal(api.service.requests.some((request) => request.method === "PUT"), false)
+})
+
+test("enableAutoMerge refuses a clean status the merge endpoint then declines", async (t) => {
+  const api = await startApi({
+    "POST /graphql": (request) => {
+      const body = JSON.parse(request.body) as { query: string }
+      if (body.query.startsWith("mutation")) {
+        return { body: JSON.stringify({ errors: [{ message: "Pull request is in clean status" }] }) }
+      }
+      return { body: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_id", autoMergeRequest: null } } } }) }
+    },
+    "PUT /repos/nathandaven/homebrew-tap/pulls/7/merge": () => ({
+      body: JSON.stringify({ merged: false, message: "Pull Request is not mergeable" }),
+    }),
+  })
+  t.after(() => api.service.close())
+
+  await assert.rejects(
+    api.tap.enableAutoMerge(
+      { url: "https://github.com/nathandaven/homebrew-tap/pull/7", number: 7 },
+      { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
+    ),
+    /did not merge pull request 7: Pull Request is not mergeable/,
+  )
 })
 
 test("a graphql error reaches the caller with the message github gave", async (t) => {
   const api = await startApi({
-    "POST /graphql": () => ({ body: JSON.stringify({ errors: [{ message: "Pull request is not mergeable" }] }) }),
+    "POST /graphql": (request) => {
+      const body = JSON.parse(request.body) as { query: string }
+      return {
+        body: JSON.stringify({
+          errors: [{ message: body.query.startsWith("mutation") ? "Pull request is not mergeable" : "state says no" }],
+        }),
+      }
+    },
   })
   t.after(() => api.service.close())
 
@@ -469,7 +583,7 @@ test("a graphql error reaches the caller with the message github gave", async (t
       { url: "https://github.com/nathandaven/homebrew-tap/pull/7" },
       { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
     ),
-    /Pull request is not mergeable/,
+    /graphql on nathandaven\/homebrew-tap answered state says no/,
   )
 })
 

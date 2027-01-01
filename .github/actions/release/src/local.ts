@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { AUTO_MERGE_CHECKS } from "./release.ts"
-import type { PullRequest, TapFile, WritableTap } from "./release.ts"
+import type { AutoMergeState, PullRequest, TapFile, WritableTap } from "./release.ts"
 
 /**
  * A tap read straight off disk, which is what the local cli works against.
@@ -89,7 +89,7 @@ export class LocalTap implements WritableTap {
    * Refuses to turn on auto-merge, because a local run has no pull request to settle.
    * @returns always throws
    */
-  async enableAutoMerge(): Promise<boolean> {
+  async enableAutoMerge(): Promise<AutoMergeState> {
     throw new Error("auto-merge needs the github action, and the local cli never turns it on")
   }
 }

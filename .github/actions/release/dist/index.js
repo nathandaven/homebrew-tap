@@ -440,13 +440,16 @@ async function requireChecks(tap, base) {
   }
 }
 async function enableAutoMerge(tap, pullRequest, packageName, version, log) {
-  const alreadyEnabled = await tap.enableAutoMerge(pullRequest, {
+  const state = await tap.enableAutoMerge(pullRequest, {
     headline: autoMergeHeadline(packageName, version),
     body: AUTO_MERGE_BODY
   });
-  log(
-    alreadyEnabled ? `native auto-merge was already on for ${pullRequest.url}` : `turned on native auto-merge for ${pullRequest.url}`
-  );
+  const line = {
+    already: `native auto-merge was already on for ${pullRequest.url}`,
+    enabled: `turned on native auto-merge for ${pullRequest.url}`,
+    merged: `squashed ${pullRequest.url} directly, because GitHub reported it already clean`
+  }[state];
+  log(line);
 }
 async function prepareRelease(options) {
   const {
@@ -575,6 +578,7 @@ var ENABLE_AUTO_MERGE = `mutation ($pullRequestId: ID!, $headline: String!, $bod
   }
 }`;
 var CONFLICTS = /* @__PURE__ */ new Set([409, 422]);
+var CLEAN_STATUS = "Pull request is in clean status";
 var ApiError = class extends Error {
   status;
   body;
@@ -592,6 +596,18 @@ var ApiError = class extends Error {
   /** Says whether another run, or a person, changed the same thing first */
   get raced() {
     return CONFLICTS.has(this.status) || /already exists/i.test(this.body);
+  }
+};
+var GraphQLError = class extends Error {
+  messages;
+  /**
+   * @param repository the repository the call went to
+   * @param messages the messages github answered with
+   */
+  constructor(repository, messages) {
+    super(`graphql on ${repository} answered ${messages.join(", ")}`);
+    this.name = "GraphQLError";
+    this.messages = messages;
   }
 };
 function encodeRef(branch) {
@@ -683,7 +699,7 @@ var GitHubTap = class {
     const answer = JSON.parse(text);
     if (answer.errors && answer.errors.length > 0) {
       const messages = answer.errors.map((error) => error.message ?? "an error with no message");
-      throw new Error(`graphql on ${this.repository} answered ${messages.join(", ")}`);
+      throw new GraphQLError(this.repository, messages);
     }
     if (answer.data === void 0) throw new Error(`graphql on ${this.repository} answered no data`);
     return answer.data;
@@ -838,24 +854,54 @@ var GitHubTap = class {
   /**
    * Asks github to squash-merge a pull request once its required checks pass, never before.
    * The state comes first, so a repeated run leaves an enabled pull request as it found it.
+   * A pull request github already calls clean is the one case that takes the merge endpoint
+   * instead, and only when github answers with that exact refusal. Every other refusal stays
+   * fatal, so a missing permission or an unmergeable branch never turns into a merge attempt.
    * @param pullRequest the pull request to settle
    * @param options the commit headline and body
-   * @returns whether auto-merge was already on
+   * @returns how the pull request came to be settled
    */
-  async enableAutoMerge(pullRequest, { headline, body }) {
+  async enableAutoMerge(pullRequest, options) {
+    const { headline, body } = options;
     const number = pullRequest.number ?? pullNumber(pullRequest.url);
     if (number === null) throw new Error(`the pull request at ${pullRequest.url} carries no number to settle`);
     const [owner = "", name = ""] = this.repository.split("/");
     const state = await this.graphql(AUTO_MERGE_STATE, { owner, name, number });
     const found = state.repository?.pullRequest;
     if (!found?.id) throw new Error(`${this.repository} has no pull request ${number} to settle`);
-    if (found.autoMergeRequest) return true;
-    await this.graphql(ENABLE_AUTO_MERGE, {
-      pullRequestId: found.id,
-      headline,
-      body
+    if (found.autoMergeRequest) return "already";
+    try {
+      await this.graphql(ENABLE_AUTO_MERGE, {
+        pullRequestId: found.id,
+        headline,
+        body
+      });
+      return "enabled";
+    } catch (error) {
+      const clean = error instanceof GraphQLError && error.messages.length === 1 && error.messages[0] === CLEAN_STATUS;
+      if (!clean) throw error;
+    }
+    await this.squashMerge(number, options);
+    return "merged";
+  }
+  /**
+   * Merges a pull request on the spot, which branch protection still enforces.
+   * This runs only for a pull request github already called clean, so nothing here waits on a check.
+   * @param number the pull request number
+   * @param options the commit headline and body
+   * @returns resolves once the merge landed
+   */
+  async squashMerge(number, { headline, body }) {
+    const document = await this.call("PUT", `/pulls/${number}/merge`, {
+      merge_method: "squash",
+      commit_title: headline,
+      commit_message: body
     });
-    return false;
+    if (document?.merged !== true) {
+      throw new Error(
+        `${this.repository} did not merge pull request ${number}: ${document?.message ?? "the api gave no reason"}`
+      );
+    }
   }
 };
 

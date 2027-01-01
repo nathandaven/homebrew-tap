@@ -66,6 +66,14 @@ export interface AutoMergeOptions {
   body: string
 }
 
+/**
+ * How a pull request came to be settled.
+ * `already` means an earlier run got there, `enabled` means GitHub holds the merge until
+ * the checks pass, and `merged` means GitHub reported the pull request clean already and
+ * the squash landed on the spot.
+ */
+export type AutoMergeState = "already" | "enabled" | "merged"
+
 /** A tap the action can read a package out of */
 export interface Tap {
   readFile(path: string, ref?: string): Promise<TapFile | null>
@@ -79,7 +87,7 @@ export interface WritableTap extends Tap {
   findPullRequest(branch: string): Promise<PullRequest | null>
   openPullRequest(input: { title: string; body: string; head: string; base: string }): Promise<PullRequest>
   requiredChecks(branch: string): Promise<string[]>
-  enableAutoMerge(pullRequest: PullRequest, options: AutoMergeOptions): Promise<boolean>
+  enableAutoMerge(pullRequest: PullRequest, options: AutoMergeOptions): Promise<AutoMergeState>
 }
 
 /** One asset, downloaded and proved against the checksums file */
@@ -401,7 +409,7 @@ async function requireChecks(tap: WritableTap, base: string): Promise<void> {
  * @param packageName the package being released
  * @param version the version being released
  * @param log the sink for a line about what happened
- * @returns resolves once auto-merge is on
+ * @returns resolves once the pull request is settled or held
  */
 async function enableAutoMerge(
   tap: WritableTap,
@@ -410,15 +418,17 @@ async function enableAutoMerge(
   version: string,
   log: (line: string) => void,
 ): Promise<void> {
-  const alreadyEnabled = await tap.enableAutoMerge(pullRequest, {
+  const state = await tap.enableAutoMerge(pullRequest, {
     headline: autoMergeHeadline(packageName, version),
     body: AUTO_MERGE_BODY,
   })
-  log(
-    alreadyEnabled
-      ? `native auto-merge was already on for ${pullRequest.url}`
-      : `turned on native auto-merge for ${pullRequest.url}`,
-  )
+
+  const line = {
+    already: `native auto-merge was already on for ${pullRequest.url}`,
+    enabled: `turned on native auto-merge for ${pullRequest.url}`,
+    merged: `squashed ${pullRequest.url} directly, because GitHub reported it already clean`,
+  }[state]
+  log(line)
 }
 
 /**
