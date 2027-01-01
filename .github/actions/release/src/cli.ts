@@ -10,13 +10,14 @@ import { prepareRelease } from "./release.ts"
 const USAGE = `tap-release reads the release behind a tag, checks its assets and updates a formula or a cask.
 
 Usage
-  tap-release --package <name> --tag <tag> [--print] [--check] [--write] [--json]
+  tap-release --package <name> --tag <tag> [--print] [--check] [--write] [--json] [--verify-bytes]
 
 Examples
   tap-release --package go-template --tag v0.1.7 --print
   tap-release --package go-template --tag v0.1.7 --check
   tap-release --package go-template --tag v0.1.7 --write
   tap-release --package go-template --tag v0.1.7 --json
+  tap-release --package go-template --tag v0.1.7 --verify-bytes --check
 
 Flags
   -p, --package <name>   package to release, matching packages/<name>.json
@@ -26,6 +27,8 @@ Flags
       --check            exit 1 when the committed file does not match the release
       --write            write the rendered file into the checkout
       --json             print one result document on stdout
+      --verify-bytes     download every asset and hash it, instead of trusting the
+                         checksums file and the release digests
   -q, --quiet            print nothing but the result
   -h, --help             print this help
 
@@ -48,6 +51,7 @@ interface CommandLine {
   check: boolean
   write: boolean
   json: boolean
+  "verify-bytes": boolean
   quiet: boolean
   help: boolean
 }
@@ -78,6 +82,7 @@ function parseCommandLine(argv: string[]): CommandLine | null {
       check: { type: "boolean", default: false },
       write: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      "verify-bytes": { type: "boolean", default: false },
       quiet: { type: "boolean", short: "q", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -130,6 +135,7 @@ async function main(): Promise<void> {
     tag: values.tag,
     tap: new LocalTap(root),
     releaseToken,
+    verifyBytes: values["verify-bytes"],
     log: logger,
   })
 

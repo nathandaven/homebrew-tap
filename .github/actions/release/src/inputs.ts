@@ -26,3 +26,18 @@ export function readRepository(name: string, env: NodeJS.ProcessEnv = process.en
   const value = readInput(name, env)
   return value === undefined ? undefined : checkRepository(value)
 }
+
+/**
+ * Reads a boolean action input.
+ * @param name the input name as action.yml spells it
+ * @param env the environment to read, which a test can replace
+ * @param fallback the value to use when the input is empty
+ * @returns the parsed boolean
+ */
+export function readBoolean(name: string, env: NodeJS.ProcessEnv = process.env, fallback = false): boolean {
+  const value = readInput(name, env)
+  if (value === undefined) return fallback
+  if (value.toLowerCase() === "true") return true
+  if (value.toLowerCase() === "false") return false
+  throw new Error(`the ${name} input must be true or false`)
+}

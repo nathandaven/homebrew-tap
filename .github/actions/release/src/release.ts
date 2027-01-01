@@ -48,10 +48,31 @@ export interface TapFile {
   sha: string
 }
 
+/** The checks branch protection requires on the tap, which native auto-merge waits for */
+export const AUTO_MERGE_CHECKS = ["action", "formula"]
+
+/** The body native auto-merge puts on the squash commit */
+const AUTO_MERGE_BODY = "verified release assets and ci checks"
+
 /** An open pull request */
 export interface PullRequest {
   url: string
+  number?: number
 }
+
+/** What a tap needs to turn native auto-merge on */
+export interface AutoMergeOptions {
+  headline: string
+  body: string
+}
+
+/**
+ * How a pull request came to be settled.
+ * `already` means an earlier run got there, `enabled` means GitHub holds the merge until
+ * the checks pass, and `merged` means GitHub reported the pull request clean already and
+ * the squash landed on the spot.
+ */
+export type AutoMergeState = "already" | "enabled" | "merged"
 
 /** A tap the action can read a package out of */
 export interface Tap {
@@ -65,6 +86,8 @@ export interface WritableTap extends Tap {
   ensureBranch(branch: string): Promise<void>
   findPullRequest(branch: string): Promise<PullRequest | null>
   openPullRequest(input: { title: string; body: string; head: string; base: string }): Promise<PullRequest>
+  requiredChecks(branch: string): Promise<string[]>
+  enableAutoMerge(pullRequest: PullRequest, options: AutoMergeOptions): Promise<AutoMergeState>
 }
 
 /** One asset, downloaded and proved against the checksums file */
@@ -82,6 +105,7 @@ export interface PrepareOptions {
   releaseToken?: string
   githubApiUrl?: string
   fetchImpl?: typeof fetch
+  verifyBytes?: boolean
   log?: (line: string) => void
 }
 
@@ -89,6 +113,7 @@ export interface PrepareOptions {
 export interface RunOptions extends PrepareOptions {
   tap: WritableTap
   publish?: boolean
+  autoMerge?: boolean
 }
 
 /** What a run did */
@@ -203,18 +228,25 @@ export function assetName(pattern: string, version: string): string {
 }
 
 /**
- * Downloads every declared asset and proves each one matches the checksums file.
+ * Checks every declared asset against the checksums file the release publishes, and against the
+ * digest the forge reports when it has one. No platform binary comes down unless the caller asks
+ * for the bytes, so a release run stays cheap and the runner never holds a whole app bundle.
  * @param manifest the package manifest
  * @param version the version being released
  * @param release the forge release
- * @param options the headers to send and the fetch to use
- * @returns one verified asset per platform
+ * @param options the headers to send, the fetch to use, and whether to hash the bytes too
+ * @returns one checked asset per platform
  */
 export async function verifyAssets(
   manifest: PackageManifest,
   version: string,
   release: ForgeRelease,
-  { headers, origins, fetchImpl = fetch }: { headers: Record<string, string>; origins: string[]; fetchImpl?: typeof fetch },
+  { headers, origins, fetchImpl = fetch, verifyBytes = false }: {
+    headers: Record<string, string>
+    origins: string[]
+    fetchImpl?: typeof fetch
+    verifyBytes?: boolean
+  },
 ): Promise<Record<string, VerifiedAsset>> {
   const checksumName = manifest.assets.checksums
   const checksumAsset = release.assets.find((asset) => asset.name === checksumName)
@@ -236,16 +268,24 @@ export async function verifyAssets(
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`)
 
     const url = checkAssetUrl(asset.url, origins)
-    // streamed, because a cask holds a whole app bundle
-    const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl })
-    if (digest !== expected) {
-      throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`)
-    }
-    if (asset.digest && asset.digest !== `sha256:${digest}`) {
-      throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`)
+
+    // the forge digest costs no download, so a disagreement with the checksums file stops the run
+    if (asset.digest && asset.digest !== `sha256:${expected}`) {
+      throw new Error(`${name} reads ${asset.digest} in the release and ${expected} in ${checksumName}`)
     }
 
-    platforms[key] = { name, url, sha256: digest }
+    if (verifyBytes) {
+      // streamed, because a cask holds a whole app bundle
+      const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl })
+      if (digest !== expected) {
+        throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`)
+      }
+      if (asset.digest && asset.digest !== `sha256:${digest}`) {
+        throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`)
+      }
+    }
+
+    platforms[key] = { name, url, sha256: expected }
   }
   return platforms
 }
@@ -320,6 +360,7 @@ export function releasePage(release: ForgeReleaseSource, tag: string): string {
  * @param version the version being released
  * @param tag the release tag
  * @param platforms the verified assets
+ * @param options whether the run left native auto-merge on
  * @returns the pull request body
  */
 export function pullRequestBody(
@@ -327,6 +368,7 @@ export function pullRequestBody(
   version: string,
   tag: string,
   platforms: Record<string, VerifiedAsset>,
+  { autoMerge = true }: { autoMerge?: boolean } = {},
 ): string {
   const lines = [
     `Bumps the \`${manifest.package}\` ${manifest.kind} to ${version} from ${releasePage(manifest.release, tag)}.`,
@@ -337,8 +379,72 @@ export function pullRequestBody(
   for (const [key, asset] of Object.entries(platforms)) {
     lines.push(`- ${key}: ${asset.name} sha256 ${asset.sha256}`)
   }
-  lines.push("", `Merging this publishes the ${manifest.kind}. The action never merges it.`)
+  lines.push("", `Merging this publishes the ${manifest.kind}.`)
+  if (autoMerge) {
+    lines.push(
+      `Native auto-merge is on, so GitHub squash-merges it once ${AUTO_MERGE_CHECKS.map((check) => `\`${check}\``).join(" and ")} pass on \`main\`.`,
+      "Pass `auto-merge: false` from the calling workflow to review it by hand instead.",
+    )
+  } else {
+    lines.push("Auto-merge is off for this run, so a person reviews it.")
+  }
   return lines.join("\n")
+}
+
+/**
+ * Builds the headline native auto-merge puts on the squash commit.
+ * @param packageName the package being released
+ * @param version the version being released
+ * @returns the commit headline
+ */
+export function autoMergeHeadline(packageName: string, version: string): string {
+  return `bump ${packageName} to ${version}`
+}
+
+/**
+ * Refuses to open a pull request when branch protection would let auto-merge settle it early.
+ * @param tap the tap to read the protection from
+ * @param base the branch the pull request lands on
+ * @returns resolves once both checks are required on the base branch
+ */
+async function requireChecks(tap: WritableTap, base: string): Promise<void> {
+  const required = await tap.requiredChecks(base)
+  const held = new Set(required.map((check) => check.toLowerCase()))
+  const missing = AUTO_MERGE_CHECKS.filter((check) => !held.has(check))
+  if (missing.length > 0) {
+    throw new Error(
+      `branch protection on ${base} does not require the ${missing.join(" and ")} checks, and native auto-merge would settle the pull request without them. Add them to ${base}, or run with auto-merge: false`,
+    )
+  }
+}
+
+/**
+ * Turns GitHub native auto-merge on for a pull request a repeated run may have handled already.
+ * @param tap the tap that holds the pull request
+ * @param pullRequest the pull request to settle
+ * @param packageName the package being released
+ * @param version the version being released
+ * @param log the sink for a line about what happened
+ * @returns resolves once the pull request is settled or held
+ */
+async function enableAutoMerge(
+  tap: WritableTap,
+  pullRequest: PullRequest,
+  packageName: string,
+  version: string,
+  log: (line: string) => void,
+): Promise<void> {
+  const state = await tap.enableAutoMerge(pullRequest, {
+    headline: autoMergeHeadline(packageName, version),
+    body: AUTO_MERGE_BODY,
+  })
+
+  const line = {
+    already: `native auto-merge was already on for ${pullRequest.url}`,
+    enabled: `turned on native auto-merge for ${pullRequest.url}`,
+    merged: `squashed ${pullRequest.url} directly, because GitHub reported it already clean`,
+  }[state]
+  log(line)
 }
 
 /**
@@ -355,6 +461,7 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
     releaseToken = "",
     githubApiUrl = "https://api.github.com",
     fetchImpl = fetch,
+    verifyBytes = false,
     log = () => {},
   } = options
 
@@ -399,8 +506,13 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
 
   const headers = downloadHeaders(manifest.release, releaseToken)
   const origins = allowedOrigins(manifest.release.host, githubApiUrl)
-  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl })
-  log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`)
+  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl, verifyBytes })
+  const count = Object.keys(platforms).length
+  log(
+    verifyBytes
+      ? `downloaded and hashed ${count} assets against ${manifest.assets.checksums}`
+      : `checked ${count} assets against ${manifest.assets.checksums} and the release digests`,
+  )
 
   const rendered = render(template, templateValues(manifest, version, tag, platforms))
 
@@ -418,12 +530,14 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
 
 /**
  * Runs one release end to end and opens a pull request when the rendered file changed.
- * The run is idempotent, and it refuses to move a version backwards.
+ * The run is idempotent, it refuses to move a version backwards, and it turns native
+ * auto-merge on for the pull request it leaves behind. Auto-merge is on unless the caller
+ * turned it off, and it only ever asks GitHub to merge, which waits for branch protection.
  * @param options the run configuration, as {@link prepareRelease} takes plus the tap writes
  * @returns what the run did
  */
 export async function runRelease(options: RunOptions): Promise<ReleaseResult> {
-  const { tap, publish = true, log = () => {} } = options
+  const { tap, publish = true, autoMerge = true, log = () => {} } = options
   const prepared = await prepareRelease(options)
 
   if (prepared.skipped) {
@@ -438,13 +552,23 @@ export async function runRelease(options: RunOptions): Promise<ReleaseResult> {
   if (!changed) {
     log(`${targetPath} already carries ${version}, so nothing changed`)
     const open = await tap.findPullRequest(branch)
-    return { version, changed: false, pullRequestUrl: open?.url ?? "" }
+    if (!open) return { version, changed: false, pullRequestUrl: "" }
+
+    if (autoMerge) {
+      await requireChecks(tap, await tap.defaultBranch())
+      await enableAutoMerge(tap, open, manifest.package, version, log)
+    }
+    return { version, changed: false, pullRequestUrl: open.url }
   }
 
   if (!publish) {
     log(`${targetPath} would change to ${version}`)
     return { version, changed: true, pullRequestUrl: "" }
   }
+
+  const base = await tap.defaultBranch()
+  // the checks come before the pull request exists, so nothing can merge ahead of CI
+  if (autoMerge) await requireChecks(tap, base)
 
   await tap.ensureBranch(branch)
   await tap.writeFile(targetPath, rendered, { branch, message: `Update ${manifest.package} to ${version}` })
@@ -453,15 +577,17 @@ export async function runRelease(options: RunOptions): Promise<ReleaseResult> {
   const existing = await tap.findPullRequest(branch)
   if (existing) {
     log(`updated the open pull request at ${existing.url}`)
+    if (autoMerge) await enableAutoMerge(tap, existing, manifest.package, version, log)
     return { version, changed: true, pullRequestUrl: existing.url }
   }
 
   const pullRequest = await tap.openPullRequest({
     title: `Update ${manifest.package} to ${version}`,
-    body: pullRequestBody(manifest, version, options.tag, platforms),
+    body: pullRequestBody(manifest, version, options.tag, platforms, { autoMerge }),
     head: branch,
-    base: await tap.defaultBranch(),
+    base,
   })
   log(`opened ${pullRequest.url}`)
+  if (autoMerge) await enableAutoMerge(tap, pullRequest, manifest.package, version, log)
   return { version, changed: true, pullRequestUrl: pullRequest.url }
 }

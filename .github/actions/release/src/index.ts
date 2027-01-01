@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs"
 
 import { GitHubTap } from "./github.ts"
-import { readInput, readRepository } from "./inputs.ts"
+import { readBoolean, readInput, readRepository } from "./inputs.ts"
 import { createLogger, redact } from "./log.ts"
 import { runRelease } from "./release.ts"
 import type { ReleaseResult } from "./release.ts"
@@ -49,6 +49,8 @@ async function main(): Promise<void> {
   const tag = readInput("tag") ?? process.env.GITHUB_REF_NAME
   // empty is right for a public release, so this one never fails the run
   const releaseToken = readInput("release-token") ?? ""
+  const autoMerge = readBoolean("auto-merge", process.env, true)
+  const verifyBytes = readBoolean("verify-bytes", process.env, false)
   secrets.push(tapToken, releaseToken)
 
   const log = createLogger({ secrets, write: (line) => process.stdout.write(`${line}\n`) })
@@ -62,6 +64,8 @@ async function main(): Promise<void> {
     tag,
     tap: new GitHubTap({ repository: tapRepository, token: tapToken }),
     releaseToken,
+    autoMerge,
+    verifyBytes,
     log,
   })
 

@@ -2,7 +2,8 @@ import { existsSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import type { PullRequest, TapFile, WritableTap } from "./release.ts"
+import { AUTO_MERGE_CHECKS } from "./release.ts"
+import type { AutoMergeState, PullRequest, TapFile, WritableTap } from "./release.ts"
 
 /**
  * A tap read straight off disk, which is what the local cli works against.
@@ -73,5 +74,22 @@ export class LocalTap implements WritableTap {
    */
   async openPullRequest(): Promise<PullRequest> {
     throw new Error("opening a pull request needs the github action, and the local cli never opens one")
+  }
+
+  /**
+   * Answers with the checks this tap asks for on main.
+   * A local run never opens a pull request, so nothing here reads a forge to find them.
+   * @returns the checks the action requires
+   */
+  async requiredChecks(): Promise<string[]> {
+    return [...AUTO_MERGE_CHECKS]
+  }
+
+  /**
+   * Refuses to turn on auto-merge, because a local run has no pull request to settle.
+   * @returns always throws
+   */
+  async enableAutoMerge(): Promise<AutoMergeState> {
+    throw new Error("auto-merge needs the github action, and the local cli never turns it on")
   }
 }

@@ -5,7 +5,8 @@ import type { IncomingHttpHeaders } from "node:http"
 import type { AddressInfo } from "node:net"
 import { fileURLToPath } from "node:url"
 
-import type { PackageManifest, PullRequest, TapFile, WritableTap } from "../src/release.ts"
+import { AUTO_MERGE_CHECKS } from "../src/release.ts"
+import type { AutoMergeOptions, AutoMergeState, PackageManifest, PullRequest, TapFile, WritableTap } from "../src/release.ts"
 
 /** A request the mock service saw */
 export interface MockRequest {
@@ -295,6 +296,11 @@ interface OpenPullRequest extends PullRequest {
   base?: string
 }
 
+/** One auto-merge request a tap was asked for */
+export interface AutoMergeRequest extends AutoMergeOptions {
+  url: string
+}
+
 /**
  * A tap held in memory, so a test never reaches a forge or a disk.
  */
@@ -303,16 +309,34 @@ export class MemoryTap implements WritableTap {
   readonly pullRequests: OpenPullRequest[]
   readonly writes: { path: string; content: string; branch: string; message: string }[] = []
   readonly branches: string[] = []
+  readonly autoMerge: AutoMergeRequest[] = []
+  readonly merges: string[] = []
+  readonly checks: string[]
+  private readonly settled: Set<string>
+  private readonly clean: Set<string>
 
   /**
-   * @param options the starting files and open pull requests
+   * @param options the starting files, open pull requests, required checks, settled pull requests,
+   * and pull requests github reports as already clean
    */
-  constructor({ files = {}, pullRequests = [] }: {
+  constructor({
+    files = {},
+    pullRequests = [],
+    checks = [...AUTO_MERGE_CHECKS],
+    settled = [],
+    clean = [],
+  }: {
     files?: Record<string, string>
     pullRequests?: OpenPullRequest[]
+    checks?: string[]
+    settled?: string[]
+    clean?: string[]
   } = {}) {
     this.files = new Map(Object.entries(files))
     this.pullRequests = [...pullRequests]
+    this.checks = [...checks]
+    this.settled = new Set(settled)
+    this.clean = new Set(clean)
   }
 
   /**
@@ -370,8 +394,32 @@ export class MemoryTap implements WritableTap {
    * @returns the pull request that now exists
    */
   async openPullRequest(input: { title: string; body: string; head: string; base: string }): Promise<PullRequest> {
-    const url = `https://example.test/pull/${this.pullRequests.length + 1}`
-    this.pullRequests.push({ ...input, url })
-    return { url }
+    const number = this.pullRequests.length + 1
+    const url = `https://example.test/pull/${number}`
+    this.pullRequests.push({ ...input, url, number })
+    return { url, number }
+  }
+
+  /**
+   * Answers with the checks this tap requires on a branch.
+   * @returns the required check contexts
+   */
+  async requiredChecks(): Promise<string[]> {
+    return [...this.checks]
+  }
+
+  /**
+   * Records an auto-merge request, and answers how the pull request came to be settled.
+   * @param pullRequest the pull request to settle
+   * @param options the commit headline and body
+   * @returns how it settled, which a clean pull request takes as a squash
+   */
+  async enableAutoMerge(pullRequest: PullRequest, options: AutoMergeOptions): Promise<AutoMergeState> {
+    this.autoMerge.push({ url: pullRequest.url, ...options })
+    if (this.settled.has(pullRequest.url)) return "already"
+    this.settled.add(pullRequest.url)
+    if (!this.clean.has(pullRequest.url)) return "enabled"
+    this.merges.push(pullRequest.url)
+    return "merged"
   }
 }
