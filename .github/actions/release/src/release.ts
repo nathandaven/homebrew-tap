@@ -19,6 +19,9 @@ const MAX_DESCRIPTION_LENGTH = 80
 /** A ruby class name, which lands in the rendered file as written */
 const CLASS_NAME = /^[A-Z][A-Za-z0-9]*$/
 
+/** A binary name, which lands in the rendered file inside bin.install */
+const BINARY_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
+
 /** An environment variable name, which lands in the rendered file inside ENV["..."] */
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/
 
@@ -36,7 +39,8 @@ export interface PackageManifest {
   description: string
   homepage: string
   license: string
-  bin?: string
+  // one binary, or several when a project ships a client and a daemon
+  bin?: string | string[]
   target: PackageTarget
   release: ForgeReleaseSource
   assets: { checksums: string; platforms: Record<string, string> }
@@ -136,6 +140,23 @@ export interface PreparedRelease {
 }
 
 /**
+ * Reads the binaries a manifest installs, whichever way it spelled them.
+ * @param manifest the manifest holding the bin field
+ * @param where the file or package the error names
+ * @returns the binary names, in the order the manifest lists them
+ */
+function binaries(manifest: Partial<PackageManifest>, where: string): string[] {
+  const declared: unknown[] = Array.isArray(manifest.bin) ? manifest.bin : manifest.bin === undefined ? [] : [manifest.bin]
+  if (declared.length === 0) throw new Error(`${where} names an empty bin list, so the formula would install nothing`)
+  return declared.map((name) => {
+    if (typeof name !== "string" || !BINARY_NAME.test(name)) {
+      throw new Error(`${where} names the binary ${String(name)}, and a binary name is letters, digits or one of . - _ +`)
+    }
+    return name
+  })
+}
+
+/**
  * Checks the shape of a manifest, so a bad one fails before a download.
  * @param manifest the parsed manifest
  * @param packageName the package the caller asked for
@@ -153,6 +174,7 @@ function checkManifest(manifest: Partial<PackageManifest>, packageName: string, 
   if (manifest.kind === "formula" && manifest.bin === undefined) {
     throw new Error(`${path} is a formula and carries no bin`)
   }
+  if (manifest.bin !== undefined) binaries(manifest, path)
 
   const description = String(manifest.description)
   if (description.length > MAX_DESCRIPTION_LENGTH) {
@@ -304,6 +326,7 @@ export function templateValues(
   tag: string,
   platforms: Record<string, VerifiedAsset>,
 ): TemplateValues {
+  const declared = manifest.bin === undefined ? [] : binaries(manifest, manifest.package)
   const values: TemplateValues = {
     class: manifest.target.class ?? manifest.package,
     package: manifest.package,
@@ -313,7 +336,10 @@ export function templateValues(
     description: manifest.description,
     homepage: manifest.homepage,
     license: manifest.license,
-    bin: manifest.bin ?? "",
+    // bin names the first binary, so a short template still has one, and bins is the
+    // whole quoted argument list that bin.install takes
+    bin: declared[0] ?? "",
+    bins: declared.map((name) => `"${name}"`).join(", "),
     "token-env": manifest.release["token-env"] ?? "",
     url: {},
     sha256: {},

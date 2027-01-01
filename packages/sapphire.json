@@ -1,0 +1,29 @@
+{
+  "package": "sapphire",
+  "kind": "formula",
+  "description": "Local daemon and dashboard for tickets, pull requests and agents",
+  "homepage": "https://git.daven.cc/nathan/sapphire",
+  "license": "MIT",
+  "bin": ["sapphire", "sapphired"],
+  "target": {
+    "path": "Formula/sapphire.rb",
+    "template": "packages/sapphire.rb.template",
+    "class": "Sapphire"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "sapphire",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "sapphire_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "sapphire_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "sapphire_{version}_linux_arm64.tar.gz",
+      "linux_intel": "sapphire_{version}_linux_amd64.tar.gz"
+    }
+  }
+}

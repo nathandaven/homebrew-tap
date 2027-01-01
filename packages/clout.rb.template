@@ -1,0 +1,51 @@
+class {{class}} < Formula
+  desc "{{description}}"
+  homepage "{{homepage}}"
+  version "{{version}}"
+  license "{{license}}"
+
+  # the forgejo release is private, so the download only answers when a token rides along
+  token = ENV["{{token-env}}"].to_s
+  headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
+
+  # the source repo is the git remote, which is also where the release tags live
+  head "ssh://git@ssh.git.daven.cc/nathan/clout.git"
+
+  livecheck do
+    url :head
+    strategy :git
+    regex(/^v(\d+\.\d+\.\d+)$/i)
+  end
+
+  on_macos do
+    on_arm do
+      url "{{url.macos_arm64}}", headers: headers
+      sha256 "{{sha256.macos_arm64}}"
+    end
+
+    on_intel do
+      url "{{url.macos_intel}}", headers: headers
+      sha256 "{{sha256.macos_intel}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "{{url.linux_arm64}}", headers: headers
+      sha256 "{{sha256.linux_arm64}}"
+    end
+
+    on_intel do
+      url "{{url.linux_intel}}", headers: headers
+      sha256 "{{sha256.linux_intel}}"
+    end
+  end
+
+  def install
+    bin.install {{bins}}
+  end
+
+  test do
+    assert_match "clout #{version}", shell_output("#{bin}/clout version --short")
+  end
+end

@@ -1,0 +1,29 @@
+{
+  "package": "slice",
+  "kind": "formula",
+  "description": "Git worktree manager built around slices",
+  "homepage": "https://git.daven.cc/nathan/slice",
+  "license": "MIT",
+  "bin": "slice",
+  "target": {
+    "path": "Formula/slice.rb",
+    "template": "packages/slice.rb.template",
+    "class": "Slice"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "slice",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "slice_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "slice_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "slice_{version}_linux_arm64.tar.gz",
+      "linux_intel": "slice_{version}_linux_amd64.tar.gz"
+    }
+  }
+}

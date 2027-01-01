@@ -119,12 +119,15 @@ The action never runs the build tool. It reads the release the tool already publ
 - `package` must match the file name.
 - `kind` is `formula` or `cask`, which is what the pull request body calls the file. The manifest still names the exact path, so the two cannot drift.
 - `description`, `homepage` and `license` go into the tap file, and `bin` too for a formula. The action checks the description the way `brew audit` does: a capital first, and 80 characters at most. A formula must carry a `bin`, and a cask must not.
+- `bin` is one name or a list, for a project that ships a client and a daemon. The template reads `{{bin}}` for the first name, and `{{bins}}` for the whole argument list, already quoted. So `bin.install {{bins}}` writes `bin.install "sapphire", "sapphired"`. A name is letters, digits or one of `.`, `-`, `_`, `+`.
 - `target.path` is the file to write, and `target.template` is the file to render. `target.class` is the Ruby class name, which a formula needs and a cask does not.
 - `release.forge` is `github` or `forgejo`. `release.host` is the forge base url, which the action only needs for Forgejo. `release.owner` and `release.repo` name the source repository.
 - `release.token-env` is the environment variable name a private release reads its download token from. It reaches the template as `{{token-env}}`, so one template serves a Forgejo release and a public GitHub one.
 - `assets.checksums` is the checksums file name, and `assets.platforms` maps a template key to an asset name pattern. The pattern takes `{version}`. A single universal build uses one key, such as `universal`.
 
 `packages/<package>.rb.template` is the tap file, with `{{ }}` placeholders for the values above. Each platform key becomes `{{url.<key>}}`, `{{sha256.<key>}}` and `{{asset.<key>}}`. The renderer stops on a placeholder it has no value for, so a file never goes out with a blank in it.
+
+A formula that installs more than one binary writes `bin.install {{bins}}`. Its test block names the first one with `{{bin}}`, so a short template still has a single name to assert on.
 
 Install and uninstall logic lives in the template, because it is the one part that differs by project. A formula template carries `def install` and a `test do` block. A cask template carries `app`, and its `uninstall` and `zap` blocks.
 
