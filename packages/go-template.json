@@ -1,0 +1,30 @@
+{
+  "package": "go-template",
+  "kind": "formula",
+  "description": "Starting point for a cobra command-line app",
+  "homepage": "https://git.daven.cc/nathan/go-template",
+  "license": "MIT",
+  "bin": "go-template",
+  "target": {
+    "path": "Formula/go-template.rb",
+    "template": "packages/go-template.rb.template",
+    "class": "GoTemplate"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "go-template",
+    "private": true,
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "go-template_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "go-template_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "go-template_{version}_linux_arm64.tar.gz",
+      "linux_intel": "go-template_{version}_linux_amd64.tar.gz"
+    }
+  }
+}
