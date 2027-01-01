@@ -42,13 +42,13 @@ Homebrew reads the variable at download time, so a `brew upgrade` needs it expor
 
 ## Releases without hand editing
 
-`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, downloads the release assets, checks each one against the release checksums, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. A repeated run reuses the same branch and pull request. The action resets that branch to `main` before writing, so review changes belong in the manifest or template.
+`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, checks each asset against the release checksums and digests, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. Only the checksums file comes down. `verify-bytes: true` hashes the binaries too. A repeated run reuses the branch and pull request. The action resets it to `main` before writing, so review changes belong in the manifest or template.
 
-It turns on native squash auto-merge by default, so GitHub merges once branch protection reports the `action` and `formula` checks green. A clean pull request is squashed on the spot. Pass `auto-merge: false` to review by hand.
+It turns on native squash auto-merge by default, so GitHub merges once the `action` and `formula` checks pass. A clean pull request is squashed at once. Pass `auto-merge: false` to review by hand.
 
-Settings, General, Pull requests must allow auto-merge. The `tap-token` takes Contents: read and write, Pull requests: read and write and Administration: read.
+That needs repository auto-merge on, and a `tap-token` with Contents: read and write, Pull requests: read and write and Administration: read.
 
-It reads published assets only, so it works the same for a GoReleaser project, a Rust `cargo dist` project and a Node/pnpm project. Nothing in it runs your build tool.
+It reads published assets only, so a GoReleaser project, a Rust `cargo dist` project and a Node/pnpm project all look the same. Nothing in it runs your build tool.
 
 ```yaml
 - uses: nathandaven/homebrew-tap/.github/actions/release@main

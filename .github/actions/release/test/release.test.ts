@@ -289,17 +289,72 @@ test("runRelease refuses to move a formula backwards", async (t) => {
   assert.equal(tap.writes.length, 0)
 })
 
-test("runRelease stops when an asset does not match the checksums file", async (t) => {
+test("a run that asks for the bytes stops when an asset does not match the checksums file", async (t) => {
   const service = await forge({ corrupt: "widget_0.1.7_linux_arm64.tar.gz" })
   t.after(() => service.close())
 
   const tap = tapFor(service.url)
   await assert.rejects(
-    runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN }),
+    runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN, verifyBytes: true }),
     /widget_0\.1\.7_linux_arm64\.tar\.gz hashes to \w+ and checksums\.txt says \w+/,
   )
   assert.equal(tap.writes.length, 0)
   assert.equal(tap.pullRequests.length, 0)
+})
+
+test("a default run asks the forge for no platform asset", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+
+  const asked = service.requests.map((request) => request.path)
+  // the checksums file is the only asset a default run reads
+  assert.deepEqual(asked.filter((path) => path.startsWith("/assets/")), ["/assets/checksums.txt"])
+})
+
+test("a default run trusts the checksums file, so the bytes never come down to be hashed", async (t) => {
+  const service = await forge({ corrupt: "widget_0.1.7_linux_arm64.tar.gz" })
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  const result = await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+
+  assert.equal(result.changed, true)
+  assert.equal(service.requests.some((request) => request.path.startsWith("/assets/widget_")), false)
+})
+
+test("a release digest that disagrees with the checksums file stops the run before any download", async (t) => {
+  const { bodies, checksums } = releaseAssets(assetNames("0.1.7"))
+  // the forge reports the digest of the bytes it holds, and the checksums file disagrees
+  const service = await startForge({
+    version: "0.1.7",
+    bodies,
+    checksums: checksums.replace(/^[0-9a-f]{64}/m, "0".repeat(64)),
+    forge: "github",
+  })
+  t.after(() => service.close())
+
+  const declared = manifest(service.url)
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...declared, release: { ...declared.release, forge: "github" } }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+
+  await assert.rejects(
+    runRelease({
+      packageName: "widget",
+      tag: "v0.1.7",
+      tap,
+      releaseToken: RELEASE_TOKEN,
+      githubApiUrl: service.url,
+    }),
+    /reads sha256:\w+ in the release and 0{64} in checksums\.txt/,
+  )
+  assert.equal(service.requests.some((request) => request.path.startsWith("/assets/widget_")), false)
 })
 
 test("runRelease stops when the release is missing a declared asset", async (t) => {
@@ -659,7 +714,7 @@ test("an asset the api points at another host never gets a token", async (t) => 
 
   const tap = tapFor(service.url)
   await assert.rejects(
-    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN }),
+    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN, verifyBytes: true }),
     /origin the manifest does not name/,
   )
   // the lookup carried the token, and no asset download ever started

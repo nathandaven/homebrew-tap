@@ -75,6 +75,36 @@ test("--help prints the usage and exits 0", async () => {
   assert.equal(result.code, 0)
   assert.match(result.stdout, /tap-release reads the release behind a tag/)
   assert.match(result.stdout, /--check/)
+  assert.match(result.stdout, /--verify-bytes/)
+})
+
+test("a default cli run reads the checksums file and no platform asset", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const root = await checkout(service.url)
+  const result = await cli(["--package", "widget", "--tag", "v0.1.7", "--root", root], { env: { RELEASE_TOKEN } })
+
+  assert.equal(result.code, 0)
+  assert.deepEqual(
+    service.requests.map((request) => request.path).filter((path) => path.startsWith("/assets/")),
+    ["/assets/checksums.txt"],
+  )
+})
+
+test("--verify-bytes pulls every asset before it reports a mismatch", async (t) => {
+  const { bodies, checksums } = releaseAssets(assetNames("0.1.7"))
+  const service = await startForge({ version: "0.1.7", bodies, checksums, corrupt: "widget_0.1.7_linux_arm64.tar.gz" })
+  t.after(() => service.close())
+
+  const root = await checkout(service.url)
+  const result = await cli(["--package", "widget", "--tag", "v0.1.7", "--root", root, "--verify-bytes"], {
+    env: { RELEASE_TOKEN },
+  })
+
+  assert.equal(result.code, 1)
+  assert.match(result.stderr, /hashes to \w+ and checksums\.txt says \w+/)
+  assert.equal(service.requests.some((request) => request.path.startsWith("/assets/widget_")), true)
 })
 
 test("a missing --package is a usage error", async () => {

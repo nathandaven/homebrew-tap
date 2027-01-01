@@ -50,6 +50,7 @@ async function main(): Promise<void> {
   // empty is right for a public release, so this one never fails the run
   const releaseToken = readInput("release-token") ?? ""
   const autoMerge = readBoolean("auto-merge", process.env, true)
+  const verifyBytes = readBoolean("verify-bytes", process.env, false)
   secrets.push(tapToken, releaseToken)
 
   const log = createLogger({ secrets, write: (line) => process.stdout.write(`${line}\n`) })
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
     tap: new GitHubTap({ repository: tapRepository, token: tapToken }),
     releaseToken,
     autoMerge,
+    verifyBytes,
     log,
   })
 

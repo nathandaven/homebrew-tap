@@ -105,6 +105,7 @@ export interface PrepareOptions {
   releaseToken?: string
   githubApiUrl?: string
   fetchImpl?: typeof fetch
+  verifyBytes?: boolean
   log?: (line: string) => void
 }
 
@@ -227,18 +228,25 @@ export function assetName(pattern: string, version: string): string {
 }
 
 /**
- * Downloads every declared asset and proves each one matches the checksums file.
+ * Checks every declared asset against the checksums file the release publishes, and against the
+ * digest the forge reports when it has one. No platform binary comes down unless the caller asks
+ * for the bytes, so a release run stays cheap and the runner never holds a whole app bundle.
  * @param manifest the package manifest
  * @param version the version being released
  * @param release the forge release
- * @param options the headers to send and the fetch to use
- * @returns one verified asset per platform
+ * @param options the headers to send, the fetch to use, and whether to hash the bytes too
+ * @returns one checked asset per platform
  */
 export async function verifyAssets(
   manifest: PackageManifest,
   version: string,
   release: ForgeRelease,
-  { headers, origins, fetchImpl = fetch }: { headers: Record<string, string>; origins: string[]; fetchImpl?: typeof fetch },
+  { headers, origins, fetchImpl = fetch, verifyBytes = false }: {
+    headers: Record<string, string>
+    origins: string[]
+    fetchImpl?: typeof fetch
+    verifyBytes?: boolean
+  },
 ): Promise<Record<string, VerifiedAsset>> {
   const checksumName = manifest.assets.checksums
   const checksumAsset = release.assets.find((asset) => asset.name === checksumName)
@@ -260,16 +268,24 @@ export async function verifyAssets(
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`)
 
     const url = checkAssetUrl(asset.url, origins)
-    // streamed, because a cask holds a whole app bundle
-    const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl })
-    if (digest !== expected) {
-      throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`)
-    }
-    if (asset.digest && asset.digest !== `sha256:${digest}`) {
-      throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`)
+
+    // the forge digest costs no download, so a disagreement with the checksums file stops the run
+    if (asset.digest && asset.digest !== `sha256:${expected}`) {
+      throw new Error(`${name} reads ${asset.digest} in the release and ${expected} in ${checksumName}`)
     }
 
-    platforms[key] = { name, url, sha256: digest }
+    if (verifyBytes) {
+      // streamed, because a cask holds a whole app bundle
+      const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl })
+      if (digest !== expected) {
+        throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`)
+      }
+      if (asset.digest && asset.digest !== `sha256:${digest}`) {
+        throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`)
+      }
+    }
+
+    platforms[key] = { name, url, sha256: expected }
   }
   return platforms
 }
@@ -445,6 +461,7 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
     releaseToken = "",
     githubApiUrl = "https://api.github.com",
     fetchImpl = fetch,
+    verifyBytes = false,
     log = () => {},
   } = options
 
@@ -489,8 +506,13 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
 
   const headers = downloadHeaders(manifest.release, releaseToken)
   const origins = allowedOrigins(manifest.release.host, githubApiUrl)
-  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl })
-  log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`)
+  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl, verifyBytes })
+  const count = Object.keys(platforms).length
+  log(
+    verifyBytes
+      ? `downloaded and hashed ${count} assets against ${manifest.assets.checksums}`
+      : `checked ${count} assets against ${manifest.assets.checksums} and the release digests`,
+  )
 
   const rendered = render(template, templateValues(manifest, version, tag, platforms))
 

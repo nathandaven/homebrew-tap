@@ -345,7 +345,7 @@ async function loadTemplate(tap, manifest) {
 function assetName(pattern, version) {
   return pattern.replaceAll("{version}", version);
 }
-async function verifyAssets(manifest, version, release, { headers, origins, fetchImpl = fetch }) {
+async function verifyAssets(manifest, version, release, { headers, origins, fetchImpl = fetch, verifyBytes = false }) {
   const checksumName = manifest.assets.checksums;
   const checksumAsset = release.assets.find((asset) => asset.name === checksumName);
   if (!checksumAsset) throw new Error(`release ${release.tag} carries no ${checksumName}`);
@@ -361,14 +361,19 @@ async function verifyAssets(manifest, version, release, { headers, origins, fetc
     const expected = declared.get(name);
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`);
     const url = checkAssetUrl(asset.url, origins);
-    const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl });
-    if (digest !== expected) {
-      throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
+    if (asset.digest && asset.digest !== `sha256:${expected}`) {
+      throw new Error(`${name} reads ${asset.digest} in the release and ${expected} in ${checksumName}`);
     }
-    if (asset.digest && asset.digest !== `sha256:${digest}`) {
-      throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`);
+    if (verifyBytes) {
+      const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl });
+      if (digest !== expected) {
+        throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
+      }
+      if (asset.digest && asset.digest !== `sha256:${digest}`) {
+        throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`);
+      }
     }
-    platforms[key] = { name, url, sha256: digest };
+    platforms[key] = { name, url, sha256: expected };
   }
   return platforms;
 }
@@ -459,6 +464,7 @@ async function prepareRelease(options) {
     releaseToken = "",
     githubApiUrl = "https://api.github.com",
     fetchImpl = fetch,
+    verifyBytes = false,
     log = () => {
     }
   } = options;
@@ -497,8 +503,11 @@ async function prepareRelease(options) {
   }
   const headers = downloadHeaders(manifest.release, releaseToken);
   const origins = allowedOrigins(manifest.release.host, githubApiUrl);
-  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl });
-  log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`);
+  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl, verifyBytes });
+  const count = Object.keys(platforms).length;
+  log(
+    verifyBytes ? `downloaded and hashed ${count} assets against ${manifest.assets.checksums}` : `checked ${count} assets against ${manifest.assets.checksums} and the release digests`
+  );
   const rendered = render(template, templateValues(manifest, version, tag, platforms));
   return {
     skipped: false,
@@ -965,6 +974,7 @@ async function main() {
   const tag = readInput("tag") ?? process.env.GITHUB_REF_NAME;
   const releaseToken = readInput("release-token") ?? "";
   const autoMerge = readBoolean("auto-merge", process.env, true);
+  const verifyBytes = readBoolean("verify-bytes", process.env, false);
   secrets.push(tapToken, releaseToken);
   const log = createLogger({ secrets, write: (line) => process.stdout.write(`${line}
 `) });
@@ -977,6 +987,7 @@ async function main() {
     tap: new GitHubTap({ repository: tapRepository, token: tapToken }),
     releaseToken,
     autoMerge,
+    verifyBytes,
     log
   });
   setOutputs({

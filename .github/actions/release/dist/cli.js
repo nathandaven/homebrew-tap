@@ -355,7 +355,7 @@ async function loadTemplate(tap, manifest) {
 function assetName(pattern, version) {
   return pattern.replaceAll("{version}", version);
 }
-async function verifyAssets(manifest, version, release, { headers, origins, fetchImpl = fetch }) {
+async function verifyAssets(manifest, version, release, { headers, origins, fetchImpl = fetch, verifyBytes = false }) {
   const checksumName = manifest.assets.checksums;
   const checksumAsset = release.assets.find((asset) => asset.name === checksumName);
   if (!checksumAsset) throw new Error(`release ${release.tag} carries no ${checksumName}`);
@@ -371,14 +371,19 @@ async function verifyAssets(manifest, version, release, { headers, origins, fetc
     const expected = declared.get(name);
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`);
     const url = checkAssetUrl(asset.url, origins);
-    const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl });
-    if (digest !== expected) {
-      throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
+    if (asset.digest && asset.digest !== `sha256:${expected}`) {
+      throw new Error(`${name} reads ${asset.digest} in the release and ${expected} in ${checksumName}`);
     }
-    if (asset.digest && asset.digest !== `sha256:${digest}`) {
-      throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`);
+    if (verifyBytes) {
+      const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl });
+      if (digest !== expected) {
+        throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
+      }
+      if (asset.digest && asset.digest !== `sha256:${digest}`) {
+        throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`);
+      }
     }
-    platforms[key] = { name, url, sha256: digest };
+    platforms[key] = { name, url, sha256: expected };
   }
   return platforms;
 }
@@ -416,6 +421,7 @@ async function prepareRelease(options) {
     releaseToken = "",
     githubApiUrl = "https://api.github.com",
     fetchImpl = fetch,
+    verifyBytes = false,
     log = () => {
     }
   } = options;
@@ -454,8 +460,11 @@ async function prepareRelease(options) {
   }
   const headers = downloadHeaders(manifest.release, releaseToken);
   const origins = allowedOrigins(manifest.release.host, githubApiUrl);
-  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl });
-  log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`);
+  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl, verifyBytes });
+  const count = Object.keys(platforms).length;
+  log(
+    verifyBytes ? `downloaded and hashed ${count} assets against ${manifest.assets.checksums}` : `checked ${count} assets against ${manifest.assets.checksums} and the release digests`
+  );
   const rendered = render(template, templateValues(manifest, version, tag, platforms));
   return {
     skipped: false,
@@ -564,13 +573,14 @@ function createLogger({
 var USAGE = `tap-release reads the release behind a tag, checks its assets and updates a formula or a cask.
 
 Usage
-  tap-release --package <name> --tag <tag> [--print] [--check] [--write] [--json]
+  tap-release --package <name> --tag <tag> [--print] [--check] [--write] [--json] [--verify-bytes]
 
 Examples
   tap-release --package go-template --tag v0.1.7 --print
   tap-release --package go-template --tag v0.1.7 --check
   tap-release --package go-template --tag v0.1.7 --write
   tap-release --package go-template --tag v0.1.7 --json
+  tap-release --package go-template --tag v0.1.7 --verify-bytes --check
 
 Flags
   -p, --package <name>   package to release, matching packages/<name>.json
@@ -580,6 +590,8 @@ Flags
       --check            exit 1 when the committed file does not match the release
       --write            write the rendered file into the checkout
       --json             print one result document on stdout
+      --verify-bytes     download every asset and hash it, instead of trusting the
+                         checksums file and the release digests
   -q, --quiet            print nothing but the result
   -h, --help             print this help
 
@@ -606,6 +618,7 @@ function parseCommandLine(argv) {
       check: { type: "boolean", default: false },
       write: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      "verify-bytes": { type: "boolean", default: false },
       quiet: { type: "boolean", short: "q", default: false },
       help: { type: "boolean", short: "h", default: false }
     }
@@ -645,6 +658,7 @@ async function main() {
     tag: values.tag,
     tap: new LocalTap(root),
     releaseToken,
+    verifyBytes: values["verify-bytes"],
     log: logger
   });
   if (prepared.skipped) {

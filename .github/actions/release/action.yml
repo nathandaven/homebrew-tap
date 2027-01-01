@@ -25,6 +25,10 @@ inputs:
     description: Turn on GitHub native squash auto-merge for the release pull request, so GitHub merges it once the required checks pass. Set it to false to keep the manual review step
     required: false
     default: "true"
+  verify-bytes:
+    description: Download every release asset and hash it, instead of trusting the checksums file and the release digest metadata. Off by default, because the default run pulls no platform binary onto the runner
+    required: false
+    default: "false"
 
 outputs:
   version:
