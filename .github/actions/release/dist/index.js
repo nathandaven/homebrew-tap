@@ -56,270 +56,6 @@ function checkRedirectTarget(url) {
   return checkShape(url, true).toString();
 }
 
-// src/github.ts
-var CONFLICTS = /* @__PURE__ */ new Set([409, 422]);
-var ApiError = class extends Error {
-  status;
-  body;
-  /**
-   * @param message what went wrong
-   * @param status the http status the api answered with
-   * @param body the body the api answered with
-   */
-  constructor(message, status, body) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.body = body;
-  }
-  /** Says whether another run, or a person, changed the same thing first */
-  get raced() {
-    return CONFLICTS.has(this.status) || /already exists/i.test(this.body);
-  }
-};
-function encodeRef(branch) {
-  return branch.split("/").map((segment) => encodeURIComponent(segment)).join("/");
-}
-function encodePath(path) {
-  return path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
-}
-function readRefPath(branch) {
-  return `/git/ref/heads/${encodeRef(branch)}`;
-}
-function updateRefPath(branch) {
-  return `/git/refs/heads/${encodeRef(branch)}`;
-}
-var GitHubTap = class {
-  repository;
-  token;
-  apiUrl;
-  fetchImpl;
-  /**
-   * @param options the repository, a token that can write to it, and an api base
-   */
-  constructor({ repository, token, apiUrl = "https://api.github.com", fetchImpl = fetch }) {
-    this.repository = repository;
-    this.token = token;
-    this.apiUrl = checkBaseUrl(apiUrl);
-    this.fetchImpl = fetchImpl;
-  }
-  /**
-   * Calls the rest api and answers with the parsed body, or null on a 404.
-   * @param method the http method
-   * @param path the api path, starting at the repository
-   * @param body the json body to send
-   * @returns the parsed body, or null when the api has no such resource
-   */
-  async call(method, path, body) {
-    const response = await this.fetchImpl(`${this.apiUrl}/repos/${this.repository}${path}`, {
-      method,
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${this.token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...body === void 0 ? {} : { "Content-Type": "application/json" }
-      },
-      body: body === void 0 ? void 0 : JSON.stringify(body),
-      redirect: "follow"
-    });
-    if (response.status === 404) return null;
-    if (response.status === 204) return null;
-    if (!response.ok) {
-      throw new ApiError(
-        `${method} ${path} on ${this.repository} answered ${response.status} ${response.statusText}`,
-        response.status,
-        await response.text().catch(() => "")
-      );
-    }
-    return await response.json();
-  }
-  /**
-   * Reads a file at the head of a branch.
-   * @param path the path inside the repository
-   * @param ref the branch or tag to read, the default branch by default
-   * @returns the utf8 content and blob sha, or null when the file is missing
-   */
-  async readFile(path, ref) {
-    const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
-    const document = await this.call("GET", `/contents/${encodePath(path)}${query}`);
-    if (!document || document.type !== "file" || document.content === void 0) return null;
-    return {
-      content: Buffer.from(document.content, document.encoding === "base64" ? "base64" : "utf8").toString("utf8"),
-      sha: document.sha ?? ""
-    };
-  }
-  /**
-   * Writes a file to a branch, committing with the given message.
-   * A run that lost the race reads the file back and stops when the content already matches.
-   * @param path the path inside the repository
-   * @param content the utf8 content to write
-   * @param options the branch to commit onto and the commit message
-   * @returns resolves once the commit exists
-   */
-  async writeFile(path, content, { branch, message }) {
-    let existing = await this.readFile(path, branch);
-    if (existing?.content === content) return;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await this.call("PUT", `/contents/${encodePath(path)}`, {
-          message,
-          content: Buffer.from(content, "utf8").toString("base64"),
-          branch,
-          ...existing ? { sha: existing.sha } : {}
-        });
-        return;
-      } catch (error) {
-        if (!(error instanceof ApiError) || !error.raced || attempt > 0) throw error;
-        existing = await this.readFile(path, branch);
-        if (existing?.content === content) return;
-      }
-    }
-  }
-  /**
-   * Answers with the name of the branch pull requests land on.
-   * @returns the default branch name
-   */
-  async defaultBranch() {
-    const document = await this.call("GET", "");
-    return document?.default_branch ?? "main";
-  }
-  /**
-   * Makes the branch sit at the head of the default branch, whether it exists or not.
-   * A branch left over from an earlier run moves back to the base, so the new commit never
-   * stacks on what it was holding. A branch another run just created is confirmed and reset,
-   * rather than reported as a failure.
-   * @param branch the branch to prepare
-   * @returns resolves once the branch sits at the base head
-   */
-  async ensureBranch(branch) {
-    const base = await this.defaultBranch();
-    const head = await this.call("GET", readRefPath(base));
-    const baseSha = head?.object?.sha;
-    if (!baseSha) throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`);
-    if (await this.call("GET", readRefPath(branch))) {
-      await this.resetBranch(branch, baseSha);
-      return;
-    }
-    try {
-      await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: baseSha });
-    } catch (error) {
-      if (!(error instanceof ApiError) || !error.raced) throw error;
-      if (!await this.call("GET", readRefPath(branch))) throw error;
-      await this.resetBranch(branch, baseSha);
-    }
-  }
-  /**
-   * Points an existing branch at a commit, whatever it was pointing at before.
-   * @param branch the branch to move
-   * @param sha the commit it has to sit at
-   * @returns resolves once the branch moved
-   */
-  async resetBranch(branch, sha) {
-    await this.call("PATCH", updateRefPath(branch), { sha, force: true });
-  }
-  /**
-   * Looks for the open pull request whose head is a given branch.
-   * @param branch the head branch to match
-   * @returns the pull request, or null when there is none open
-   */
-  async findPullRequest(branch) {
-    const owner = this.repository.split("/")[0] ?? "";
-    const found = await this.call(
-      "GET",
-      `/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`
-    );
-    const first = Array.isArray(found) ? found[0] : void 0;
-    return first?.html_url ? { url: first.html_url } : null;
-  }
-  /**
-   * Opens a pull request, and answers with the one already open when another run got there first.
-   * This never merges, because a person reviews the tap file.
-   * @param input the title, body, head branch and base branch of the pull request
-   * @returns the pull request that now exists
-   */
-  async openPullRequest(input) {
-    try {
-      const document = await this.call("POST", "/pulls", input);
-      if (!document?.html_url) throw new Error(`the pull request for ${input.head} came back without a url`);
-      return { url: document.html_url };
-    } catch (error) {
-      if (!(error instanceof ApiError) || !error.raced) throw error;
-      const found = await this.findPullRequest(input.head);
-      if (!found) throw error;
-      return found;
-    }
-  }
-};
-
-// src/paths.ts
-var OUTPUT_FOLDERS = { formula: "Formula", cask: "Casks" };
-var PACKAGE_NAME = /^[a-z0-9][a-z0-9._-]*$/;
-var REPOSITORY = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
-var FORBIDDEN = /[\\?#'"%\u0000-\u001f\u007f\s]/;
-function checkPackageName(name) {
-  if (!PACKAGE_NAME.test(name) || name === "." || name === "..") {
-    throw new Error(`the package name ${JSON.stringify(name)} is not plain lowercase letters, digits, a dot, a dash or an underscore`);
-  }
-  return name;
-}
-function checkRepository(repository) {
-  if (!REPOSITORY.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) {
-    throw new Error(`the tap repository ${JSON.stringify(repository)} is not an owner/name pair`);
-  }
-  return repository;
-}
-function checkRelativePath(path, expected) {
-  if (path === "" || path.startsWith("/") || path.startsWith("~")) {
-    throw new Error(`the path ${JSON.stringify(path)} has to be relative to the tap root`);
-  }
-  if (FORBIDDEN.test(path)) {
-    throw new Error(`the path ${JSON.stringify(path)} carries a character the action will not follow`);
-  }
-  const segments = path.split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error(`the path ${JSON.stringify(path)} carries an empty or dot segment`);
-  }
-  if (segments.length !== 2 || segments[0] !== expected.folder) {
-    throw new Error(`the path ${JSON.stringify(path)} has to sit directly under ${expected.folder}/`);
-  }
-  if (!path.endsWith(expected.suffix)) {
-    throw new Error(`the path ${JSON.stringify(path)} has to end with ${expected.suffix}`);
-  }
-  return path;
-}
-function checkTargetPath(path, kind) {
-  const folder = OUTPUT_FOLDERS[kind];
-  if (!folder) throw new Error(`the tap holds formula or cask, not ${JSON.stringify(kind)}`);
-  return checkRelativePath(path, { folder, suffix: ".rb" });
-}
-function checkTemplatePath(path) {
-  return checkRelativePath(path, { folder: "packages", suffix: ".template" });
-}
-
-// src/inputs.ts
-var PREFIX = "INPUT_";
-function readInput(name, env = process.env) {
-  const value = env[`${PREFIX}${name.replaceAll(" ", "_").toUpperCase()}`];
-  return value && value.trim() !== "" ? value.trim() : void 0;
-}
-function readRepository(name, env = process.env) {
-  const value = readInput(name, env);
-  return value === void 0 ? void 0 : checkRepository(value);
-}
-
-// src/log.ts
-var MIN_SECRET_LENGTH = 6;
-function redact(line, secrets2) {
-  return secrets2.filter((secret) => typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH).reduce((clean, secret) => clean.split(secret).join("***"), line);
-}
-function createLogger({
-  secrets: secrets2 = [],
-  write = (line) => process.stderr.write(`${line}
-`)
-} = {}) {
-  return (line) => write(redact(line, secrets2));
-}
-
 // src/download.ts
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
@@ -433,6 +169,51 @@ async function fetchRelease(release, tag, { token = "", githubApiUrl = "https://
   };
 }
 
+// src/paths.ts
+var OUTPUT_FOLDERS = { formula: "Formula", cask: "Casks" };
+var PACKAGE_NAME = /^[a-z0-9][a-z0-9._-]*$/;
+var REPOSITORY = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+var FORBIDDEN = /[\\?#'"%\u0000-\u001f\u007f\s]/;
+function checkPackageName(name) {
+  if (!PACKAGE_NAME.test(name) || name === "." || name === "..") {
+    throw new Error(`the package name ${JSON.stringify(name)} is not plain lowercase letters, digits, a dot, a dash or an underscore`);
+  }
+  return name;
+}
+function checkRepository(repository) {
+  if (!REPOSITORY.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) {
+    throw new Error(`the tap repository ${JSON.stringify(repository)} is not an owner/name pair`);
+  }
+  return repository;
+}
+function checkRelativePath(path, expected) {
+  if (path === "" || path.startsWith("/") || path.startsWith("~")) {
+    throw new Error(`the path ${JSON.stringify(path)} has to be relative to the tap root`);
+  }
+  if (FORBIDDEN.test(path)) {
+    throw new Error(`the path ${JSON.stringify(path)} carries a character the action will not follow`);
+  }
+  const segments = path.split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    throw new Error(`the path ${JSON.stringify(path)} carries an empty or dot segment`);
+  }
+  if (segments.length !== 2 || segments[0] !== expected.folder) {
+    throw new Error(`the path ${JSON.stringify(path)} has to sit directly under ${expected.folder}/`);
+  }
+  if (!path.endsWith(expected.suffix)) {
+    throw new Error(`the path ${JSON.stringify(path)} has to end with ${expected.suffix}`);
+  }
+  return path;
+}
+function checkTargetPath(path, kind) {
+  const folder = OUTPUT_FOLDERS[kind];
+  if (!folder) throw new Error(`the tap holds formula or cask, not ${JSON.stringify(kind)}`);
+  return checkRelativePath(path, { folder, suffix: ".rb" });
+}
+function checkTemplatePath(path) {
+  return checkRelativePath(path, { folder: "packages", suffix: ".template" });
+}
+
 // src/template.ts
 function lookup(data, path) {
   return path.split(".").reduce((node, key) => {
@@ -506,6 +287,8 @@ var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "t
 var MAX_DESCRIPTION_LENGTH = 80;
 var CLASS_NAME = /^[A-Z][A-Za-z0-9]*$/;
 var ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+var AUTO_MERGE_CHECKS = ["action", "formula"];
+var AUTO_MERGE_BODY = "verified release assets and ci checks";
 function checkManifest(manifest, packageName, path) {
   const missing = REQUIRED_KEYS.filter((key) => manifest[key] === void 0);
   if (missing.length > 0) throw new Error(`${path} is missing ${missing.join(", ")}`);
@@ -622,7 +405,7 @@ function releasePage(release, tag) {
   const base = release.forge === "github" ? `https://github.com/${release.owner}/${release.repo}` : `${release.host.replace(/\/$/, "")}/${release.owner}/${release.repo}`;
   return `${base}/releases/tag/${encodeURIComponent(tag)}`;
 }
-function pullRequestBody(manifest, version, tag, platforms) {
+function pullRequestBody(manifest, version, tag, platforms, { autoMerge = true } = {}) {
   const lines = [
     `Bumps the \`${manifest.package}\` ${manifest.kind} to ${version} from ${releasePage(manifest.release, tag)}.`,
     "",
@@ -632,8 +415,38 @@ function pullRequestBody(manifest, version, tag, platforms) {
   for (const [key, asset] of Object.entries(platforms)) {
     lines.push(`- ${key}: ${asset.name} sha256 ${asset.sha256}`);
   }
-  lines.push("", `Merging this publishes the ${manifest.kind}. The action never merges it.`);
+  lines.push("", `Merging this publishes the ${manifest.kind}.`);
+  if (autoMerge) {
+    lines.push(
+      `Native auto-merge is on, so GitHub squash-merges it once ${AUTO_MERGE_CHECKS.map((check) => `\`${check}\``).join(" and ")} pass on \`main\`.`,
+      "Pass `auto-merge: false` from the calling workflow to review it by hand instead."
+    );
+  } else {
+    lines.push("Auto-merge is off for this run, so a person reviews it.");
+  }
   return lines.join("\n");
+}
+function autoMergeHeadline(packageName, version) {
+  return `bump ${packageName} to ${version}`;
+}
+async function requireChecks(tap, base) {
+  const required = await tap.requiredChecks(base);
+  const held = new Set(required.map((check) => check.toLowerCase()));
+  const missing = AUTO_MERGE_CHECKS.filter((check) => !held.has(check));
+  if (missing.length > 0) {
+    throw new Error(
+      `branch protection on ${base} does not require the ${missing.join(" and ")} checks, and native auto-merge would settle the pull request without them. Add them to ${base}, or run with auto-merge: false`
+    );
+  }
+}
+async function enableAutoMerge(tap, pullRequest, packageName, version, log) {
+  const alreadyEnabled = await tap.enableAutoMerge(pullRequest, {
+    headline: autoMergeHeadline(packageName, version),
+    body: AUTO_MERGE_BODY
+  });
+  log(
+    alreadyEnabled ? `native auto-merge was already on for ${pullRequest.url}` : `turned on native auto-merge for ${pullRequest.url}`
+  );
 }
 async function prepareRelease(options) {
   const {
@@ -696,7 +509,7 @@ async function prepareRelease(options) {
   };
 }
 async function runRelease(options) {
-  const { tap, publish = true, log = () => {
+  const { tap, publish = true, autoMerge = true, log = () => {
   } } = options;
   const prepared = await prepareRelease(options);
   if (prepared.skipped) {
@@ -709,28 +522,366 @@ async function runRelease(options) {
   if (!changed) {
     log(`${targetPath} already carries ${version}, so nothing changed`);
     const open2 = await tap.findPullRequest(branch);
-    return { version, changed: false, pullRequestUrl: open2?.url ?? "" };
+    if (!open2) return { version, changed: false, pullRequestUrl: "" };
+    if (autoMerge) {
+      await requireChecks(tap, await tap.defaultBranch());
+      await enableAutoMerge(tap, open2, manifest.package, version, log);
+    }
+    return { version, changed: false, pullRequestUrl: open2.url };
   }
   if (!publish) {
     log(`${targetPath} would change to ${version}`);
     return { version, changed: true, pullRequestUrl: "" };
   }
+  const base = await tap.defaultBranch();
+  if (autoMerge) await requireChecks(tap, base);
   await tap.ensureBranch(branch);
   await tap.writeFile(targetPath, rendered, { branch, message: `Update ${manifest.package} to ${version}` });
   log(`wrote ${targetPath} on ${branch}`);
   const existing = await tap.findPullRequest(branch);
   if (existing) {
     log(`updated the open pull request at ${existing.url}`);
+    if (autoMerge) await enableAutoMerge(tap, existing, manifest.package, version, log);
     return { version, changed: true, pullRequestUrl: existing.url };
   }
   const pullRequest = await tap.openPullRequest({
     title: `Update ${manifest.package} to ${version}`,
-    body: pullRequestBody(manifest, version, options.tag, platforms),
+    body: pullRequestBody(manifest, version, options.tag, platforms, { autoMerge }),
     head: branch,
-    base: await tap.defaultBranch()
+    base
   });
   log(`opened ${pullRequest.url}`);
+  if (autoMerge) await enableAutoMerge(tap, pullRequest, manifest.package, version, log);
   return { version, changed: true, pullRequestUrl: pullRequest.url };
+}
+
+// src/github.ts
+var AUTO_MERGE_STATE = `query ($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      autoMergeRequest { enabledAt }
+    }
+  }
+}`;
+var ENABLE_AUTO_MERGE = `mutation ($pullRequestId: ID!, $headline: String!, $body: String!) {
+  enablePullRequestAutoMerge(input: {
+    pullRequestId: $pullRequestId
+    mergeMethod: SQUASH
+    commitHeadline: $headline
+    commitBody: $body
+  }) {
+    pullRequest { autoMergeRequest { enabledAt } }
+  }
+}`;
+var CONFLICTS = /* @__PURE__ */ new Set([409, 422]);
+var ApiError = class extends Error {
+  status;
+  body;
+  /**
+   * @param message what went wrong
+   * @param status the http status the api answered with
+   * @param body the body the api answered with
+   */
+  constructor(message, status, body) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+  /** Says whether another run, or a person, changed the same thing first */
+  get raced() {
+    return CONFLICTS.has(this.status) || /already exists/i.test(this.body);
+  }
+};
+function encodeRef(branch) {
+  return branch.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+}
+function encodePath(path) {
+  return path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+}
+function pullNumber(url) {
+  const match = /\/(\d+)\/?$/.exec(url);
+  const number = match?.[1];
+  return number === void 0 ? null : Number(number);
+}
+function readRefPath(branch) {
+  return `/git/ref/heads/${encodeRef(branch)}`;
+}
+function updateRefPath(branch) {
+  return `/git/refs/heads/${encodeRef(branch)}`;
+}
+var GitHubTap = class {
+  repository;
+  token;
+  apiUrl;
+  fetchImpl;
+  /**
+   * @param options the repository, a token that can write to it, and an api base
+   */
+  constructor({ repository, token, apiUrl = "https://api.github.com", fetchImpl = fetch }) {
+    this.repository = repository;
+    this.token = token;
+    this.apiUrl = checkBaseUrl(apiUrl);
+    this.fetchImpl = fetchImpl;
+  }
+  /**
+   * Calls the rest api and answers with the parsed body, or null on a 404.
+   * @param method the http method
+   * @param path the api path, starting at the repository
+   * @param body the json body to send
+   * @returns the parsed body, or null when the api has no such resource
+   */
+  async call(method, path, body) {
+    const response = await this.fetchImpl(`${this.apiUrl}/repos/${this.repository}${path}`, {
+      method,
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${this.token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...body === void 0 ? {} : { "Content-Type": "application/json" }
+      },
+      body: body === void 0 ? void 0 : JSON.stringify(body),
+      redirect: "follow"
+    });
+    if (response.status === 404) return null;
+    if (response.status === 204) return null;
+    if (!response.ok) {
+      throw new ApiError(
+        `${method} ${path} on ${this.repository} answered ${response.status} ${response.statusText}`,
+        response.status,
+        await response.text().catch(() => "")
+      );
+    }
+    return await response.json();
+  }
+  /**
+   * Calls the graphql api, which is the only way to ask for native auto-merge.
+   * @param query the document to run
+   * @param variables the values the document names
+   * @returns the data the answer carries
+   */
+  async graphql(query, variables) {
+    const response = await this.fetchImpl(`${this.apiUrl}/graphql`, {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ query, variables }),
+      redirect: "follow"
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new ApiError(
+        `POST /graphql on ${this.repository} answered ${response.status} ${response.statusText}`,
+        response.status,
+        text
+      );
+    }
+    const answer = JSON.parse(text);
+    if (answer.errors && answer.errors.length > 0) {
+      const messages = answer.errors.map((error) => error.message ?? "an error with no message");
+      throw new Error(`graphql on ${this.repository} answered ${messages.join(", ")}`);
+    }
+    if (answer.data === void 0) throw new Error(`graphql on ${this.repository} answered no data`);
+    return answer.data;
+  }
+  /**
+   * Reads a file at the head of a branch.
+   * @param path the path inside the repository
+   * @param ref the branch or tag to read, the default branch by default
+   * @returns the utf8 content and blob sha, or null when the file is missing
+   */
+  async readFile(path, ref) {
+    const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
+    const document = await this.call("GET", `/contents/${encodePath(path)}${query}`);
+    if (!document || document.type !== "file" || document.content === void 0) return null;
+    return {
+      content: Buffer.from(document.content, document.encoding === "base64" ? "base64" : "utf8").toString("utf8"),
+      sha: document.sha ?? ""
+    };
+  }
+  /**
+   * Writes a file to a branch, committing with the given message.
+   * A run that lost the race reads the file back and stops when the content already matches.
+   * @param path the path inside the repository
+   * @param content the utf8 content to write
+   * @param options the branch to commit onto and the commit message
+   * @returns resolves once the commit exists
+   */
+  async writeFile(path, content, { branch, message }) {
+    let existing = await this.readFile(path, branch);
+    if (existing?.content === content) return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await this.call("PUT", `/contents/${encodePath(path)}`, {
+          message,
+          content: Buffer.from(content, "utf8").toString("base64"),
+          branch,
+          ...existing ? { sha: existing.sha } : {}
+        });
+        return;
+      } catch (error) {
+        if (!(error instanceof ApiError) || !error.raced || attempt > 0) throw error;
+        existing = await this.readFile(path, branch);
+        if (existing?.content === content) return;
+      }
+    }
+  }
+  /**
+   * Answers with the name of the branch pull requests land on.
+   * @returns the default branch name
+   */
+  async defaultBranch() {
+    const document = await this.call("GET", "");
+    return document?.default_branch ?? "main";
+  }
+  /**
+   * Makes the branch sit at the head of the default branch, whether it exists or not.
+   * A branch left over from an earlier run moves back to the base, so the new commit never
+   * stacks on what it was holding. A branch another run just created is confirmed and reset,
+   * rather than reported as a failure.
+   * @param branch the branch to prepare
+   * @returns resolves once the branch sits at the base head
+   */
+  async ensureBranch(branch) {
+    const base = await this.defaultBranch();
+    const head = await this.call("GET", readRefPath(base));
+    const baseSha = head?.object?.sha;
+    if (!baseSha) throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`);
+    if (await this.call("GET", readRefPath(branch))) {
+      await this.resetBranch(branch, baseSha);
+      return;
+    }
+    try {
+      await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: baseSha });
+    } catch (error) {
+      if (!(error instanceof ApiError) || !error.raced) throw error;
+      if (!await this.call("GET", readRefPath(branch))) throw error;
+      await this.resetBranch(branch, baseSha);
+    }
+  }
+  /**
+   * Points an existing branch at a commit, whatever it was pointing at before.
+   * @param branch the branch to move
+   * @param sha the commit it has to sit at
+   * @returns resolves once the branch moved
+   */
+  async resetBranch(branch, sha) {
+    await this.call("PATCH", updateRefPath(branch), { sha, force: true });
+  }
+  /**
+   * Looks for the open pull request whose head is a given branch.
+   * @param branch the head branch to match
+   * @returns the pull request, or null when there is none open
+   */
+  async findPullRequest(branch) {
+    const owner = this.repository.split("/")[0] ?? "";
+    const found = await this.call(
+      "GET",
+      `/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`
+    );
+    const first = Array.isArray(found) ? found[0] : void 0;
+    if (!first?.html_url) return null;
+    const number = first.number ?? pullNumber(first.html_url);
+    return { url: first.html_url, ...number === null ? {} : { number } };
+  }
+  /**
+   * Opens a pull request, and answers with the one already open when another run got there first.
+   * This never merges, because merging waits for the checks branch protection names.
+   * @param input the title, body, head branch and base branch of the pull request
+   * @returns the pull request that now exists
+   */
+  async openPullRequest(input) {
+    try {
+      const document = await this.call("POST", "/pulls", input);
+      if (!document?.html_url) throw new Error(`the pull request for ${input.head} came back without a url`);
+      const number = document.number ?? pullNumber(document.html_url);
+      return { url: document.html_url, ...number === null ? {} : { number } };
+    } catch (error) {
+      if (!(error instanceof ApiError) || !error.raced) throw error;
+      const found = await this.findPullRequest(input.head);
+      if (!found) throw error;
+      return found;
+    }
+  }
+  /**
+   * Reads the status checks branch protection requires on a branch.
+   * A branch with no protection is an error, because native auto-merge would then settle a
+   * pull request without waiting for anything.
+   * @param branch the branch to read
+   * @returns the required check contexts
+   */
+  async requiredChecks(branch) {
+    const document = await this.call("GET", `/branches/${encodeRef(branch)}/protection`);
+    if (!document) {
+      throw new Error(
+        `${this.repository} protects no ${branch} branch, and native auto-merge waits on the ${AUTO_MERGE_CHECKS.join(" and ")} checks there`
+      );
+    }
+    const status = document.required_status_checks;
+    if (!status) return [];
+    const contexts = [
+      ...status.contexts ?? [],
+      ...(status.checks ?? []).map((check) => check.context ?? "")
+    ];
+    return [...new Set(contexts.filter((context) => context !== ""))];
+  }
+  /**
+   * Asks github to squash-merge a pull request once its required checks pass, never before.
+   * The state comes first, so a repeated run leaves an enabled pull request as it found it.
+   * @param pullRequest the pull request to settle
+   * @param options the commit headline and body
+   * @returns whether auto-merge was already on
+   */
+  async enableAutoMerge(pullRequest, { headline, body }) {
+    const number = pullRequest.number ?? pullNumber(pullRequest.url);
+    if (number === null) throw new Error(`the pull request at ${pullRequest.url} carries no number to settle`);
+    const [owner = "", name = ""] = this.repository.split("/");
+    const state = await this.graphql(AUTO_MERGE_STATE, { owner, name, number });
+    const found = state.repository?.pullRequest;
+    if (!found?.id) throw new Error(`${this.repository} has no pull request ${number} to settle`);
+    if (found.autoMergeRequest) return true;
+    await this.graphql(ENABLE_AUTO_MERGE, {
+      pullRequestId: found.id,
+      headline,
+      body
+    });
+    return false;
+  }
+};
+
+// src/inputs.ts
+var PREFIX = "INPUT_";
+function readInput(name, env = process.env) {
+  const value = env[`${PREFIX}${name.replaceAll(" ", "_").toUpperCase()}`];
+  return value && value.trim() !== "" ? value.trim() : void 0;
+}
+function readRepository(name, env = process.env) {
+  const value = readInput(name, env);
+  return value === void 0 ? void 0 : checkRepository(value);
+}
+function readBoolean(name, env = process.env, fallback = false) {
+  const value = readInput(name, env);
+  if (value === void 0) return fallback;
+  if (value.toLowerCase() === "true") return true;
+  if (value.toLowerCase() === "false") return false;
+  throw new Error(`the ${name} input must be true or false`);
+}
+
+// src/log.ts
+var MIN_SECRET_LENGTH = 6;
+function redact(line, secrets2) {
+  return secrets2.filter((secret) => typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH).reduce((clean, secret) => clean.split(secret).join("***"), line);
+}
+function createLogger({
+  secrets: secrets2 = [],
+  write = (line) => process.stderr.write(`${line}
+`)
+} = {}) {
+  return (line) => write(redact(line, secrets2));
 }
 
 // src/index.ts
@@ -757,6 +908,7 @@ async function main() {
   const tapRepository = readRepository("tap-repository") ?? DEFAULT_TAP_REPOSITORY;
   const tag = readInput("tag") ?? process.env.GITHUB_REF_NAME;
   const releaseToken = readInput("release-token") ?? "";
+  const autoMerge = readBoolean("auto-merge", process.env, true);
   secrets.push(tapToken, releaseToken);
   const log = createLogger({ secrets, write: (line) => process.stdout.write(`${line}
 `) });
@@ -768,6 +920,7 @@ async function main() {
     tag,
     tap: new GitHubTap({ repository: tapRepository, token: tapToken }),
     releaseToken,
+    autoMerge,
     log
   });
   setOutputs({

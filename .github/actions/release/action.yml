@@ -21,6 +21,10 @@ inputs:
     description: Tap repository as owner/name
     required: false
     default: nathandaven/homebrew-tap
+  auto-merge:
+    description: Turn on GitHub native squash auto-merge for the release pull request, so GitHub merges it once the required checks pass. Set it to false to keep the manual review step
+    required: false
+    default: "true"
 
 outputs:
   version:

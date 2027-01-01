@@ -9,80 +9,6 @@ import { join as join2 } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-var LocalTap = class {
-  root;
-  write;
-  /**
-   * @param root the tap checkout
-   * @param options whether a write reaches the disk
-   */
-  constructor(root, { write: write2 = false } = {}) {
-    this.root = root;
-    this.write = write2;
-  }
-  /**
-   * Reads a file from the checkout.
-   * @param path the path inside the tap
-   * @returns the content, or null when the file is missing
-   */
-  async readFile(path) {
-    const full = join(this.root, path);
-    if (!existsSync(full)) return null;
-    return { content: await readFile(full, "utf8"), sha: "" };
-  }
-  /**
-   * Writes a file into the checkout when the tap was opened for writing.
-   * @param path the path inside the tap
-   * @param content the utf8 content to write
-   * @returns resolves once the file is written
-   */
-  async writeFile(path, content) {
-    if (!this.write) throw new Error(`writing ${path} needs --write, and this run asked for a dry run`);
-    const full = join(this.root, path);
-    await mkdir(dirname(full), { recursive: true });
-    await writeFile(full, content, "utf8");
-  }
-  /**
-   * Answers with the branch a pull request would land on.
-   * @returns the branch name
-   */
-  async defaultBranch() {
-    return "main";
-  }
-  /**
-   * Does nothing, because a local run has no branches to move.
-   * @returns always resolves
-   */
-  async ensureBranch() {
-  }
-  /**
-   * Answers with no pull request, because a local run never opens one.
-   * @returns always null
-   */
-  async findPullRequest() {
-    return null;
-  }
-  /**
-   * Refuses to open a pull request, so nothing a local run does can reach a forge.
-   * @returns always throws
-   */
-  async openPullRequest() {
-    throw new Error("opening a pull request needs the github action, and the local cli never opens one");
-  }
-};
-
-// src/log.ts
-var MIN_SECRET_LENGTH = 6;
-function redact(line, secrets) {
-  return secrets.filter((secret) => typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH).reduce((clean, secret) => clean.split(secret).join("***"), line);
-}
-function createLogger({
-  secrets = [],
-  write: write2 = (line) => process.stderr.write(`${line}
-`)
-} = {}) {
-  return (line) => write2(redact(line, secrets));
-}
 
 // src/download.ts
 import { createHash } from "node:crypto";
@@ -372,6 +298,7 @@ var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "t
 var MAX_DESCRIPTION_LENGTH = 80;
 var CLASS_NAME = /^[A-Z][A-Za-z0-9]*$/;
 var ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+var AUTO_MERGE_CHECKS = ["action", "formula"];
 function checkManifest(manifest, packageName, path) {
   const missing = REQUIRED_KEYS.filter((key) => manifest[key] === void 0);
   if (missing.length > 0) throw new Error(`${path} is missing ${missing.join(", ")}`);
@@ -540,6 +467,97 @@ async function prepareRelease(options) {
     current: current?.content ?? null,
     changed: current?.content !== rendered
   };
+}
+
+// src/local.ts
+var LocalTap = class {
+  root;
+  write;
+  /**
+   * @param root the tap checkout
+   * @param options whether a write reaches the disk
+   */
+  constructor(root, { write: write2 = false } = {}) {
+    this.root = root;
+    this.write = write2;
+  }
+  /**
+   * Reads a file from the checkout.
+   * @param path the path inside the tap
+   * @returns the content, or null when the file is missing
+   */
+  async readFile(path) {
+    const full = join(this.root, path);
+    if (!existsSync(full)) return null;
+    return { content: await readFile(full, "utf8"), sha: "" };
+  }
+  /**
+   * Writes a file into the checkout when the tap was opened for writing.
+   * @param path the path inside the tap
+   * @param content the utf8 content to write
+   * @returns resolves once the file is written
+   */
+  async writeFile(path, content) {
+    if (!this.write) throw new Error(`writing ${path} needs --write, and this run asked for a dry run`);
+    const full = join(this.root, path);
+    await mkdir(dirname(full), { recursive: true });
+    await writeFile(full, content, "utf8");
+  }
+  /**
+   * Answers with the branch a pull request would land on.
+   * @returns the branch name
+   */
+  async defaultBranch() {
+    return "main";
+  }
+  /**
+   * Does nothing, because a local run has no branches to move.
+   * @returns always resolves
+   */
+  async ensureBranch() {
+  }
+  /**
+   * Answers with no pull request, because a local run never opens one.
+   * @returns always null
+   */
+  async findPullRequest() {
+    return null;
+  }
+  /**
+   * Refuses to open a pull request, so nothing a local run does can reach a forge.
+   * @returns always throws
+   */
+  async openPullRequest() {
+    throw new Error("opening a pull request needs the github action, and the local cli never opens one");
+  }
+  /**
+   * Answers with the checks this tap asks for on main.
+   * A local run never opens a pull request, so nothing here reads a forge to find them.
+   * @returns the checks the action requires
+   */
+  async requiredChecks() {
+    return [...AUTO_MERGE_CHECKS];
+  }
+  /**
+   * Refuses to turn on auto-merge, because a local run has no pull request to settle.
+   * @returns always throws
+   */
+  async enableAutoMerge() {
+    throw new Error("auto-merge needs the github action, and the local cli never turns it on");
+  }
+};
+
+// src/log.ts
+var MIN_SECRET_LENGTH = 6;
+function redact(line, secrets) {
+  return secrets.filter((secret) => typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH).reduce((clean, secret) => clean.split(secret).join("***"), line);
+}
+function createLogger({
+  secrets = [],
+  write: write2 = (line) => process.stderr.write(`${line}
+`)
+} = {}) {
+  return (line) => write2(redact(line, secrets));
 }
 
 // src/cli.ts

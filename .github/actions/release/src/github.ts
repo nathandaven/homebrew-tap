@@ -1,5 +1,6 @@
 import { checkBaseUrl } from "./urls.ts"
-import type { PullRequest, TapFile, WritableTap } from "./release.ts"
+import { AUTO_MERGE_CHECKS } from "./release.ts"
+import type { AutoMergeOptions, PullRequest, TapFile, WritableTap } from "./release.ts"
 
 /** One page of a file in the contents api */
 interface FileDocument {
@@ -18,6 +19,60 @@ interface RefDocument {
 interface RepositoryDocument {
   default_branch?: string
 }
+
+/** The branch protection document, read for the checks it requires */
+interface ProtectionDocument {
+  required_status_checks?: {
+    contexts?: string[]
+    checks?: { context?: string }[]
+  } | null
+}
+
+/** A pull request as the rest api hands it back */
+interface PullDocument {
+  html_url?: string
+  number?: number
+}
+
+/** What a graphql call answers, whether it worked or not */
+interface GraphQLAnswer<T> {
+  data?: T
+  errors?: { message?: string }[]
+}
+
+/** The state of native auto-merge, which the tap reads before it asks for it */
+interface AutoMergeDocument {
+  repository?: {
+    pullRequest?: { id?: string; autoMergeRequest?: { enabledAt?: string } | null } | null
+  } | null
+}
+
+/** What the auto-merge mutation answers */
+interface EnableAutoMergeDocument {
+  enablePullRequestAutoMerge?: { pullRequest?: { autoMergeRequest?: { enabledAt?: string } | null } | null } | null
+}
+
+/** The state query, which tells a repeated run from a first one */
+const AUTO_MERGE_STATE = `query ($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      autoMergeRequest { enabledAt }
+    }
+  }
+}`
+
+/** The mutation that asks github to squash the pull request once its checks pass */
+const ENABLE_AUTO_MERGE = `mutation ($pullRequestId: ID!, $headline: String!, $body: String!) {
+  enablePullRequestAutoMerge(input: {
+    pullRequestId: $pullRequestId
+    mergeMethod: SQUASH
+    commitHeadline: $headline
+    commitBody: $body
+  }) {
+    pullRequest { autoMergeRequest { enabledAt } }
+  }
+}`
 
 /** The statuses the api answers with when something else got there first */
 const CONFLICTS = new Set([409, 422])
@@ -61,6 +116,17 @@ function encodeRef(branch: string): string {
  */
 function encodePath(path: string): string {
   return path.split("/").map((segment) => encodeURIComponent(segment)).join("/")
+}
+
+/**
+ * Reads the pull request number off the address the api answered with.
+ * @param url the pull request url
+ * @returns the number, or null when the url carries none
+ */
+function pullNumber(url: string): number | null {
+  const match = /\/(\d+)\/?$/.exec(url)
+  const number = match?.[1]
+  return number === undefined ? null : Number(number)
 }
 
 /**
@@ -139,6 +205,42 @@ export class GitHubTap implements WritableTap {
       )
     }
     return (await response.json()) as T
+  }
+
+  /**
+   * Calls the graphql api, which is the only way to ask for native auto-merge.
+   * @param query the document to run
+   * @param variables the values the document names
+   * @returns the data the answer carries
+   */
+  private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    const response = await this.fetchImpl(`${this.apiUrl}/graphql`, {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ query, variables }),
+      redirect: "follow",
+    })
+
+    const text = await response.text()
+    if (!response.ok) {
+      throw new ApiError(
+        `POST /graphql on ${this.repository} answered ${response.status} ${response.statusText}`,
+        response.status,
+        text,
+      )
+    }
+
+    const answer = JSON.parse(text) as GraphQLAnswer<T>
+    if (answer.errors && answer.errors.length > 0) {
+      const messages = answer.errors.map((error) => error.message ?? "an error with no message")
+      throw new Error(`graphql on ${this.repository} answered ${messages.join(", ")}`)
+    }
+    if (answer.data === undefined) throw new Error(`graphql on ${this.repository} answered no data`)
+    return answer.data
   }
 
   /**
@@ -240,30 +342,82 @@ export class GitHubTap implements WritableTap {
    */
   async findPullRequest(branch: string): Promise<PullRequest | null> {
     const owner = this.repository.split("/")[0] ?? ""
-    const found = await this.call<{ html_url?: string }[]>(
+    const found = await this.call<PullDocument[]>(
       "GET",
       `/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
     )
     const first = Array.isArray(found) ? found[0] : undefined
-    return first?.html_url ? { url: first.html_url } : null
+    if (!first?.html_url) return null
+    const number = first.number ?? pullNumber(first.html_url)
+    return { url: first.html_url, ...(number === null ? {} : { number }) }
   }
 
   /**
    * Opens a pull request, and answers with the one already open when another run got there first.
-   * This never merges, because a person reviews the tap file.
+   * This never merges, because merging waits for the checks branch protection names.
    * @param input the title, body, head branch and base branch of the pull request
    * @returns the pull request that now exists
    */
   async openPullRequest(input: { title: string; body: string; head: string; base: string }): Promise<PullRequest> {
     try {
-      const document = await this.call<{ html_url?: string }>("POST", "/pulls", input)
+      const document = await this.call<PullDocument>("POST", "/pulls", input)
       if (!document?.html_url) throw new Error(`the pull request for ${input.head} came back without a url`)
-      return { url: document.html_url }
+      const number = document.number ?? pullNumber(document.html_url)
+      return { url: document.html_url, ...(number === null ? {} : { number }) }
     } catch (error) {
       if (!(error instanceof ApiError) || !error.raced) throw error
       const found = await this.findPullRequest(input.head)
       if (!found) throw error
       return found
     }
+  }
+
+  /**
+   * Reads the status checks branch protection requires on a branch.
+   * A branch with no protection is an error, because native auto-merge would then settle a
+   * pull request without waiting for anything.
+   * @param branch the branch to read
+   * @returns the required check contexts
+   */
+  async requiredChecks(branch: string): Promise<string[]> {
+    const document = await this.call<ProtectionDocument>("GET", `/branches/${encodeRef(branch)}/protection`)
+    if (!document) {
+      throw new Error(
+        `${this.repository} protects no ${branch} branch, and native auto-merge waits on the ${AUTO_MERGE_CHECKS.join(" and ")} checks there`,
+      )
+    }
+
+    const status = document.required_status_checks
+    if (!status) return []
+    const contexts = [
+      ...(status.contexts ?? []),
+      ...(status.checks ?? []).map((check) => check.context ?? ""),
+    ]
+    return [...new Set(contexts.filter((context) => context !== ""))]
+  }
+
+  /**
+   * Asks github to squash-merge a pull request once its required checks pass, never before.
+   * The state comes first, so a repeated run leaves an enabled pull request as it found it.
+   * @param pullRequest the pull request to settle
+   * @param options the commit headline and body
+   * @returns whether auto-merge was already on
+   */
+  async enableAutoMerge(pullRequest: PullRequest, { headline, body }: AutoMergeOptions): Promise<boolean> {
+    const number = pullRequest.number ?? pullNumber(pullRequest.url)
+    if (number === null) throw new Error(`the pull request at ${pullRequest.url} carries no number to settle`)
+
+    const [owner = "", name = ""] = this.repository.split("/")
+    const state = await this.graphql<AutoMergeDocument>(AUTO_MERGE_STATE, { owner, name, number })
+    const found = state.repository?.pullRequest
+    if (!found?.id) throw new Error(`${this.repository} has no pull request ${number} to settle`)
+    if (found.autoMergeRequest) return true
+
+    await this.graphql<EnableAutoMergeDocument>(ENABLE_AUTO_MERGE, {
+      pullRequestId: found.id,
+      headline,
+      body,
+    })
+    return false
   }
 }

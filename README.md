@@ -42,7 +42,9 @@ Homebrew reads the variable at download time, so a `brew upgrade` needs it expor
 
 ## Releases without hand editing
 
-`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, downloads the release assets, checks each one against the release checksums, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. It never merges, and a repeated run reuses the same branch and pull request. The action resets that branch to `main` before writing, so review changes belong in the manifest or template.
+`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, downloads the release assets, checks each one against the release checksums, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. A repeated run reuses the same branch and pull request. The action resets that branch to `main` before writing, so review changes belong in the manifest or template.
+
+It turns on GitHub native squash auto-merge by default, and GitHub merges once branch protection reports the `action` and `formula` checks green. The action never merges and never polls. Pass `auto-merge: false` to review by hand.
 
 It reads published assets only, so it works the same for a GoReleaser project, a Rust `cargo dist` project and a Node/pnpm project. Nothing in it runs your build tool.
 

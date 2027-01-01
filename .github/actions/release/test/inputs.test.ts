@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { readInput, readRepository } from "../src/inputs.ts"
+import { readBoolean, readInput, readRepository } from "../src/inputs.ts"
 
 test("readInput keeps a hyphen, because the runner only turns spaces into underscores", () => {
   assert.equal(readInput("tap-token", { "INPUT_TAP-TOKEN": "a-token" }), "a-token")
@@ -26,6 +26,22 @@ test("readInput answers undefined for an empty or missing input", () => {
 
 test("readInput trims what the runner exported", () => {
   assert.equal(readInput("package", { INPUT_PACKAGE: "  go-template\n" }), "go-template")
+})
+
+test("readBoolean answers the fallback when the input is empty", () => {
+  assert.equal(readBoolean("auto-merge", {}, true), true)
+  assert.equal(readBoolean("auto-merge", { "INPUT_AUTO-MERGE": "" }, true), true)
+  assert.equal(readBoolean("auto-merge", {}, false), false)
+})
+
+test("readBoolean reads the opt-out the way the runner spells it", () => {
+  assert.equal(readBoolean("auto-merge", { "INPUT_AUTO-MERGE": "false" }, true), false)
+  assert.equal(readBoolean("auto-merge", { "INPUT_AUTO-MERGE": "FALSE" }, true), false)
+  assert.equal(readBoolean("auto-merge", { "INPUT_AUTO-MERGE": "true" }, false), true)
+})
+
+test("readBoolean refuses a value that is not true or false", () => {
+  assert.throws(() => readBoolean("auto-merge", { "INPUT_AUTO-MERGE": "yes" }, true), /must be true or false/)
 })
 
 test("readRepository accepts owner/name and refuses other paths", () => {

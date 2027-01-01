@@ -31,8 +31,16 @@ async function forge({ version = "0.1.7", corrupt }: { version?: string; corrupt
  * @param options the file already committed and the pull requests already open
  * @returns the tap
  */
-function tapFor(host: string, options: { formula?: string; pullRequests?: { head: string; url: string }[] } = {}): MemoryTap {
-  const { formula, pullRequests } = options
+function tapFor(
+  host: string,
+  options: {
+    formula?: string
+    pullRequests?: { head: string; url: string }[]
+    checks?: string[]
+    settled?: string[]
+  } = {},
+): MemoryTap {
+  const { formula, pullRequests, checks, settled } = options
   return new MemoryTap({
     files: {
       "packages/widget.json": JSON.stringify(manifest(host)),
@@ -40,6 +48,8 @@ function tapFor(host: string, options: { formula?: string; pullRequests?: { head
       ...(formula ? { "Formula/widget.rb": formula } : {}),
     },
     pullRequests,
+    ...(checks ? { checks } : {}),
+    ...(settled ? { settled } : {}),
   })
 }
 
@@ -105,6 +115,146 @@ test("a repeated run reuses the open pull request instead of opening a second", 
   assert.equal(result.changed, true)
   assert.equal(result.pullRequestUrl, "https://example.test/pull/9")
   assert.equal(tap.pullRequests.length, 1)
+})
+
+test("a run turns native squash auto-merge on by default", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  const lines: string[] = []
+  await runRelease({
+    packageName: "widget",
+    tag: "v0.1.7",
+    tap,
+    releaseToken: RELEASE_TOKEN,
+    log: (line) => lines.push(line),
+  })
+
+  assert.deepEqual(tap.autoMerge, [
+    {
+      url: "https://example.test/pull/1",
+      headline: "bump widget to 0.1.7",
+      body: "verified release assets and ci checks",
+    },
+  ])
+  assert.match(lines.join("\n"), /turned on native auto-merge for https:\/\/example\.test\/pull\/1/)
+})
+
+test("auto-merge false leaves the pull request for a person", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  const result = await runRelease({
+    packageName: "widget",
+    tag: "v0.1.7",
+    tap,
+    releaseToken: RELEASE_TOKEN,
+    autoMerge: false,
+  })
+
+  assert.equal(result.changed, true)
+  assert.equal(tap.pullRequests.length, 1)
+  assert.deepEqual(tap.autoMerge, [])
+
+  const body = String(tap.pullRequests[0]?.body)
+  assert.match(body, /Auto-merge is off for this run/)
+  assert.equal(body.includes("Native auto-merge is on"), false)
+})
+
+test("the pull request body says github merges once the checks pass", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+
+  const body = String(tap.pullRequests[0]?.body)
+  assert.match(body, /Native auto-merge is on, so GitHub squash-merges it once `action` and `formula` pass on `main`/)
+  assert.match(body, /`auto-merge: false`/)
+  assert.equal(body.includes("never merges"), false)
+})
+
+test("a repeated run finds auto-merge already on and leaves it alone", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  const first = await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+
+  const lines: string[] = []
+  const again = await runRelease({
+    packageName: "widget",
+    tag: "v0.1.7",
+    tap,
+    releaseToken: RELEASE_TOKEN,
+    log: (line) => lines.push(line),
+  })
+
+  assert.equal(again.pullRequestUrl, first.pullRequestUrl)
+  assert.equal(tap.autoMerge.length, 2)
+  assert.match(lines.join("\n"), /native auto-merge was already on for https:\/\/example\.test\/pull\/1/)
+})
+
+test("an unchanged formula still turns auto-merge on for the open pull request", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const prepared = await prepareRelease({
+    packageName: "widget",
+    tag: "v0.1.7",
+    tap: tapFor(service.url),
+    releaseToken: RELEASE_TOKEN,
+  })
+
+  const tap = tapFor(service.url, {
+    // the committed file already matches the release, which leaves the pull request alone
+    formula: prepared.rendered,
+    pullRequests: [{ head: releaseBranch("widget", "0.1.7"), url: "https://example.test/pull/9" }],
+    // an earlier run already asked for auto-merge, so this one only confirms the state
+    settled: ["https://example.test/pull/9"],
+  })
+
+  const result = await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+
+  assert.equal(result.changed, false)
+  assert.equal(result.pullRequestUrl, "https://example.test/pull/9")
+  assert.deepEqual(tap.autoMerge, [
+    { url: "https://example.test/pull/9", headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
+  ])
+  assert.equal(tap.writes.length, 0)
+})
+
+test("a branch protection that drops a check stops the run before the pull request", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { checks: ["action"] })
+  await assert.rejects(
+    runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN }),
+    /does not require the formula checks/,
+  )
+  assert.equal(tap.writes.length, 0)
+  assert.equal(tap.pullRequests.length, 0)
+  assert.deepEqual(tap.autoMerge, [])
+})
+
+test("a dry run reads no branch protection and enables nothing", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { checks: [] })
+  const result = await runRelease({
+    packageName: "widget",
+    tag: "v0.1.7",
+    tap,
+    releaseToken: RELEASE_TOKEN,
+    publish: false,
+  })
+
+  assert.equal(result.changed, true)
+  assert.deepEqual(tap.autoMerge, [])
 })
 
 test("runRelease refuses to move a formula backwards", async (t) => {
@@ -355,6 +505,7 @@ test("the pull request body names the kind it publishes", () => {
   const formulaBody = pullRequestBody(declared, "0.1.7", "v0.1.7", platforms)
   assert.match(formulaBody, /publishes the formula/)
   assert.match(formulaBody, /Bumps the `widget` formula to 0\.1\.7/)
+  assert.match(formulaBody, /Native auto-merge is on/)
 })
 
 test("a manifest missing a key stops the run", async () => {
