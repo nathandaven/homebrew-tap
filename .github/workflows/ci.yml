@@ -39,23 +39,19 @@ jobs:
 
   formula:
     name: formula
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: check each tap file parses as ruby
+      - name: check the formula
         run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           for file in Formula/*.rb Casks/*.rb; do
             [ -e "$file" ] || continue
             ruby -c "$file"
           done
-      - name: tap the workspace
-        run: |
           brew tap nathandaven/tap "$GITHUB_WORKSPACE"
           brew trust nathandaven/tap
-      - name: style the tap
-        run: brew style nathandaven/tap
-      - name: audit each formula
-        run: |
+          brew style nathandaven/tap
           for formula in Formula/*.rb; do
             brew audit --strict "nathandaven/tap/$(basename "$formula" .rb)"
           done
