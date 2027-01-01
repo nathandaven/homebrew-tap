@@ -1,0 +1,28 @@
+{
+  "package": "quickstart",
+  "kind": "formula",
+  "description": "Scaffold a project from a template",
+  "homepage": "https://github.com/nathan/quickstart",
+  "license": "MIT",
+  "bin": "quickstart",
+  "target": {
+    "path": "Formula/quickstart.rb",
+    "template": "packages/quickstart.rb.template",
+    "class": "Quickstart"
+  },
+  "release": {
+    "forge": "github",
+    "host": "https://github.com",
+    "owner": "nathan",
+    "repo": "quickstart"
+  },
+  "assets": {
+    "checksums": "SHA256SUMS",
+    "platforms": {
+      "macos_arm64": "quickstart-v{version}-darwin-arm64.tar.gz",
+      "macos_intel": "quickstart-v{version}-darwin-x64.tar.gz",
+      "linux_arm64": "quickstart-v{version}-linux-arm64.tar.gz",
+      "linux_intel": "quickstart-v{version}-linux-x64.tar.gz"
+    }
+  }
+}

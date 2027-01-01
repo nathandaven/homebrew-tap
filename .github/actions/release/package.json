@@ -1,0 +1,27 @@
+{
+  "name": "@nathandaven/homebrew-tap-release-action",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Render a homebrew formula or cask from a forge release and open a pull request on the tap",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "tap-release": "./dist/cli.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.config.mjs",
+    "pretest": "pnpm build",
+    "test": "node --test test/*.test.ts",
+    "check:dist": "git diff --exit-code -- dist",
+    "check": "pnpm typecheck && pnpm build && pnpm test && pnpm check:dist"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  },
+  "license": "Apache-2.0"
+}

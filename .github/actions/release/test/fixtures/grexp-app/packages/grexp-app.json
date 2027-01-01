@@ -1,0 +1,23 @@
+{
+  "package": "grexp-app",
+  "kind": "cask",
+  "description": "Grep shaped search with a window",
+  "homepage": "https://git.daven.cc/nathan/grexp",
+  "license": "Apache-2.0",
+  "target": {
+    "path": "Casks/grexp-app.rb",
+    "template": "packages/grexp-app.rb.template"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://forge.invalid",
+    "owner": "nathan",
+    "repo": "grexp"
+  },
+  "assets": {
+    "checksums": "grexp.sha256",
+    "platforms": {
+      "universal": "grexp_{version}_universal.dmg"
+    }
+  }
+}

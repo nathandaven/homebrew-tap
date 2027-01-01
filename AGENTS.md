@@ -1,0 +1,62 @@
+# Agents
+
+Notes for anyone, or any model, working in this repo. Read this before you change a file.
+
+## What this is
+
+The central tap. Formulas and casks here install private Forgejo releases and public GitHub releases. One action turns a forge release into a tap pull request, so no version is ever typed by hand.
+
+## Layout
+
+- `Formula/` and `Casks/` hold the rendered files. Never edit one by hand, because the next release overwrites it.
+- `packages/<name>.json` is the manifest for one package: where its release lives, what its assets are called, and the facts the tap file needs.
+- `packages/<name>.rb.template` is the formula or cask for that package, with `{{ }}` placeholders the action fills in.
+- `.github/actions/release/src` is the action and its local cli, in TypeScript on Node 24. `dist/` is the committed esbuild bundle and is never edited.
+- `.github/actions/release/test` runs on `node:test` against mock http services, with fixture packages under `test/fixtures/`.
+
+## Adding a package
+
+Add `packages/<name>.json` and `packages/<name>.rb.template`, then render the first tap file with the cli:
+
+```bash
+cd .github/actions/release
+pnpm build
+RELEASE_TOKEN=... node dist/cli.js --package <name> --tag v<version> --write
+```
+
+Set `kind` to `formula` or `cask`, and point `target.path` at `Formula/<name>.rb` or `Casks/<name>.rb` to match. The manifest's `release.forge` takes `forgejo` or `github`. A private release needs a token in the download headers, which the template reads from the environment variable the manifest names.
+
+Nothing here runs a build tool. The action reads the assets a project published, so a Rust, Go, or Node project only needs its asset names in the manifest.
+
+## Checks
+
+Run these before you push. They are the same ones CI runs.
+
+```bash
+cd .github/actions/release
+pnpm install
+pnpm typecheck
+pnpm build
+pnpm test
+pnpm check:dist
+cd ../../..
+ruby -c Formula/*.rb Casks/*.rb
+brew tap nathandaven/tap "$PWD"
+brew trust nathandaven/tap
+brew style nathandaven/tap
+brew audit --strict nathandaven/tap/<name>
+```
+
+`brew style` on a loose formula reports two cops the tap config excludes. Run it against the tap once the formula is in place. On its own, ignore `Style/Documentation` and `Style/FrozenStringLiteralComment`.
+
+Every download url here is a release asset, so a livecheck cannot point at one. The formula names the git remote as its `head` and reads tags from that symbol instead, which keeps both the livecheck and the style cops happy.
+
+## Rules
+
+- Hashes come from the release. Never invent one, and never hand-edit a `sha256` line.
+- The version is the tag with the `v` dropped, and it only moves forward. The action refuses a downgrade.
+- Keep the action free of runtime dependencies, so a Forgejo runner needs no registry. pnpm only, never npm or npx.
+- Install and uninstall logic belongs in the template, because it is the part that differs by project.
+- Nothing here merges a pull request. A person merges it.
+- Release branches belong to the action. It resets them to `main`, so review edits belong in the manifest or template.
+- Tokens stay in the environment. Never print one, and never write one into a fixture.
