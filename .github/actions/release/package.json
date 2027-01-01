@@ -8,19 +8,15 @@
     "node": ">=24"
   },
   "bin": {
-    "tap-release": "./dist/cli.js"
+    "tap-release": "./src/cli.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "node esbuild.config.mjs",
-    "pretest": "pnpm build",
     "test": "node --test test/*.test.ts",
-    "check:dist": "git diff --exit-code -- dist",
-    "check": "pnpm typecheck && pnpm build && pnpm test && pnpm check:dist"
+    "check": "pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   },
   "license": "Apache-2.0"

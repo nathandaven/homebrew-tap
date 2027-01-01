@@ -18,6 +18,19 @@ jobs:
         working-directory: .github/actions/release
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: run the action from TypeScript
+        id: source
+        uses: ./.github/actions/release
+        with:
+          package: go-template
+          tag: not-a-version
+          tap-token: ${{ github.token }}
+          auto-merge: false
+      - name: check the skipped release
+        run: |
+          test -z "${{ steps.source.outputs.version }}"
+          test "${{ steps.source.outputs.changed }}" = "false"
+          test -z "${{ steps.source.outputs.pull-request-url }}"
       - uses: pnpm/action-setup@v6.1.1
         with:
           version: 12
@@ -30,12 +43,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: typecheck
         run: pnpm typecheck
-      - name: build
-        run: pnpm build
       - name: test
         run: pnpm test
-      - name: check the committed bundle is current
-        run: pnpm check:dist
 
   formula:
     name: formula

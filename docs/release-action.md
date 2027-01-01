@@ -130,31 +130,29 @@ Install and uninstall logic lives in the template, because it is the one part th
 
 ## The local cli
 
-`dist/cli.js` does the same work against the checkout you are standing in. It never pushes, never opens a pull request, and never turns on auto-merge.
+`src/cli.ts` does the same work against the checkout you are standing in. It never pushes, never opens a pull request, and never turns on auto-merge.
 
 ```bash
 cd .github/actions/release
-pnpm build
-node dist/cli.js --package go-template --tag v0.1.7 --print
-node dist/cli.js --package go-template --tag v0.1.7 --check
-node dist/cli.js --package go-template --tag v0.1.7 --write
+node src/cli.ts --package go-template --tag v0.1.7 --print
+node src/cli.ts --package go-template --tag v0.1.7 --check
+node src/cli.ts --package go-template --tag v0.1.7 --write
 ```
 
-`--print` writes the rendered file to stdout. `--check` exits 1 when the committed file drifts from the release. `--write` updates it in place, and `--verify-bytes` adds the same asset download and hash. The token comes from `RELEASE_TOKEN`, or `HOMEBREW_FORGEJO_TOKEN` when that is the only one set. Pass it through the environment, never on the command line.
+`--print` writes the rendered file to stdout. `--check` exits 1 on drift. `--write` updates the file. `--verify-bytes` adds the asset download and hash. The token comes from `RELEASE_TOKEN`, or `HOMEBREW_FORGEJO_TOKEN` when that is the only one set. Pass it through the environment, never on the command line.
 
 ## Working on the action
 
-The source is TypeScript on Node 24, bundled by esbuild into `dist/index.js` and `dist/cli.js`. The bundle is committed, so a runner needs no install step. pnpm is the package manager.
+Node 24 runs the TypeScript source directly, so the runner needs no install or build step. pnpm is the package manager for development.
 
 ```bash
 cd .github/actions/release
 pnpm install
 pnpm typecheck
-pnpm build
 pnpm test
 ```
 
-CI runs those four, and then checks that the committed bundle matches what the source builds to.
+CI invokes the action from source before it installs dependencies. It then runs the typecheck and tests on Node 24. The cli tests execute `src/cli.ts` directly.
 
 ## Tests
 

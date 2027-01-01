@@ -11,8 +11,7 @@ import { RELEASE_TOKEN, TEMPLATE, assetNames, digest, manifest, releaseAssets, s
 
 const run = promisify(execFile)
 
-/** The built cli, which the pretest build leaves next to the bundle */
-const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url))
+const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 
 /** What a cli run produced, on either side of a failure */
 interface CliResult {

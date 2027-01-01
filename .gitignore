@@ -57,3 +57,4 @@ build-iPhoneSimulator/
 
 ## node, for the release action
 node_modules/
+.github/actions/release/dist/
