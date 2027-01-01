@@ -60,6 +60,14 @@ test("the go-template formula keeps its private download headers and livecheck",
   assert.equal(withHeaders.length, 4)
 
   assert.match(source, /HOMEBREW_FORGEJO_TOKEN/)
-  assert.match(source, /^  version "0\.1\.7"$/m)
+
+  const version = source.match(/^  version "([^"]+)"$/m)?.[1]
+  assert.ok(version, "go-template has no version")
+  for (const match of source.matchAll(/^      url "([^"]+)"/gm)) {
+    const url = match[1] ?? ""
+    assert.ok(url.includes(`/v${version}/`), `${url} does not use version ${version}`)
+    assert.ok(url.includes(`go-template_${version}_`), `${url} does not use version ${version}`)
+  }
+
   assert.equal(source.includes("{{"), false)
 })
