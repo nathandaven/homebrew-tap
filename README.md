@@ -79,8 +79,7 @@ Write `packages/<name>.json` and `packages/<name>.rb.template`, then render the 
 ```bash
 cd .github/actions/release
 pnpm install
-pnpm build
-RELEASE_TOKEN=... node dist/cli.js --package <name> --tag v<version> --write
+RELEASE_TOKEN=... node src/cli.ts --package <name> --tag v<version> --write
 ```
 
-The action source is TypeScript on Node 24, bundled into `dist/` by esbuild. Run `pnpm typecheck` and `pnpm test` before you push, and `pnpm build` after any source change so the committed bundle matches.
+Node 24 runs the TypeScript action source directly. There is no generated bundle to commit. Run `pnpm typecheck` and `pnpm test` before you push.

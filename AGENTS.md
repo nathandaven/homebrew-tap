@@ -11,7 +11,7 @@ The central tap. Formulas and casks here install private Forgejo releases and pu
 - `Formula/` and `Casks/` hold the rendered files. Never edit one by hand, because the next release overwrites it.
 - `packages/<name>.json` is the manifest for one package: where its release lives, what its assets are called, and the facts the tap file needs.
 - `packages/<name>.rb.template` is the formula or cask for that package, with `{{ }}` placeholders the action fills in.
-- `.github/actions/release/src` is the action and its local cli, in TypeScript on Node 24. `dist/` is the committed esbuild bundle and is never edited.
+- `.github/actions/release/src` is the action and its local cli, in TypeScript run directly by Node 24. No generated bundle is committed.
 - `.github/actions/release/test` runs on `node:test` against mock http services, with fixture packages under `test/fixtures/`.
 
 ## Adding a package
@@ -20,8 +20,7 @@ Add `packages/<name>.json` and `packages/<name>.rb.template`, then render the fi
 
 ```bash
 cd .github/actions/release
-pnpm build
-RELEASE_TOKEN=... node dist/cli.js --package <name> --tag v<version> --write
+RELEASE_TOKEN=... node src/cli.ts --package <name> --tag v<version> --write
 ```
 
 Set `kind` to `formula` or `cask`, and point `target.path` at `Formula/<name>.rb` or `Casks/<name>.rb` to match. The manifest's `release.forge` takes `forgejo` or `github`. A private release needs a token in the download headers, which the template reads from the environment variable the manifest names.
@@ -36,9 +35,7 @@ Run these before you push. They are the same ones CI runs.
 cd .github/actions/release
 pnpm install
 pnpm typecheck
-pnpm build
 pnpm test
-pnpm check:dist
 cd ../../..
 ruby -c Formula/*.rb Casks/*.rb
 brew tap nathandaven/tap "$PWD"
