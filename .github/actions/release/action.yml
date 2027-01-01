@@ -1,0 +1,38 @@
+name: Homebrew tap release
+description: Render a formula or cask from a forge release and open a pull request on the tap
+author: nathandaven
+
+inputs:
+  package:
+    description: Package to release, matching packages/<package>.json in the tap
+    required: true
+  tag:
+    description: Release tag to read, such as v0.1.7. Falls back to the workflow ref name when empty
+    required: false
+    default: ""
+  tap-token:
+    description: Token that can write to the tap repository and open pull requests
+    required: true
+  release-token:
+    description: Token that can read the release and its assets on the forge
+    required: true
+  tap-repository:
+    description: Tap repository as owner/name
+    required: false
+    default: nathandaven/homebrew-tap
+
+outputs:
+  version:
+    description: Version written to the formula or cask, empty when the tag is not a version or has no release
+  changed:
+    description: "true when the tap file changed and a pull request is open"
+  pull-request-url:
+    description: URL of the pull request carrying the change, empty when nothing changed
+
+runs:
+  using: node24
+  main: dist/index.js
+
+branding:
+  icon: package
+  color: blue

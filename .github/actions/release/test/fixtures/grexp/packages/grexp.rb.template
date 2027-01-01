@@ -1,0 +1,39 @@
+class {{class}} < Formula
+  desc "{{description}}"
+  homepage "{{homepage}}"
+  version "{{version}}"
+  license "{{license}}"
+
+  on_macos do
+    on_arm do
+      url "{{url.macos_arm64}}"
+      sha256 "{{sha256.macos_arm64}}"
+    end
+
+    on_intel do
+      url "{{url.macos_intel}}"
+      sha256 "{{sha256.macos_intel}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "{{url.linux_arm64}}"
+      sha256 "{{sha256.linux_arm64}}"
+    end
+
+    on_intel do
+      url "{{url.linux_intel}}"
+      sha256 "{{sha256.linux_intel}}"
+    end
+  end
+
+  def install
+    bin.install "{{bin}}"
+    generate_completions_from_executable(bin/"{{bin}}", "completions")
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/{{bin}} --version")
+  end
+end

@@ -1,0 +1,478 @@
+#!/usr/bin/env node
+
+// src/cli.ts
+import { parseArgs } from "node:util";
+import { writeFile as writeFile2 } from "node:fs/promises";
+import { join as join2 } from "node:path";
+
+// src/local.ts
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+var LocalTap = class {
+  root;
+  write;
+  /**
+   * @param root the tap checkout
+   * @param options whether a write reaches the disk
+   */
+  constructor(root, { write: write2 = false } = {}) {
+    this.root = root;
+    this.write = write2;
+  }
+  /**
+   * Reads a file from the checkout.
+   * @param path the path inside the tap
+   * @returns the content, or null when the file is missing
+   */
+  async readFile(path) {
+    const full = join(this.root, path);
+    if (!existsSync(full)) return null;
+    return { content: await readFile(full, "utf8"), sha: "" };
+  }
+  /**
+   * Writes a file into the checkout when the tap was opened for writing.
+   * @param path the path inside the tap
+   * @param content the utf8 content to write
+   * @returns resolves once the file is written
+   */
+  async writeFile(path, content) {
+    if (!this.write) throw new Error(`writing ${path} needs --write, and this run asked for a dry run`);
+    const full = join(this.root, path);
+    await mkdir(dirname(full), { recursive: true });
+    await writeFile(full, content, "utf8");
+  }
+  /**
+   * Answers with the branch a pull request would land on.
+   * @returns the branch name
+   */
+  async defaultBranch() {
+    return "main";
+  }
+  /**
+   * Does nothing, because a local run has no branches to move.
+   * @returns always resolves
+   */
+  async ensureBranch() {
+  }
+  /**
+   * Answers with no pull request, because a local run never opens one.
+   * @returns always null
+   */
+  async findPullRequest() {
+    return null;
+  }
+  /**
+   * Refuses to open a pull request, so nothing a local run does can reach a forge.
+   * @returns always throws
+   */
+  async openPullRequest() {
+    throw new Error("opening a pull request needs the github action, and the local cli never opens one");
+  }
+};
+
+// src/log.ts
+var MIN_SECRET_LENGTH = 6;
+function redact(line, secrets) {
+  return secrets.filter((secret) => typeof secret === "string" && secret.length >= MIN_SECRET_LENGTH).reduce((clean, secret) => clean.split(secret).join("***"), line);
+}
+function createLogger({
+  secrets = [],
+  write: write2 = (line) => process.stderr.write(`${line}
+`)
+} = {}) {
+  return (line) => write2(redact(line, secrets));
+}
+
+// src/download.ts
+import { createHash } from "node:crypto";
+var MAX_ASSET_BYTES = 512 * 1024 * 1024;
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+async function fetchBytes(url, { headers = {}, fetchImpl = fetch } = {}) {
+  const response = await fetchImpl(url, { headers, redirect: "follow" });
+  if (!response.ok) {
+    throw new Error(`GET ${url} answered ${response.status} ${response.statusText}`);
+  }
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (declared > MAX_ASSET_BYTES) {
+    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${MAX_ASSET_BYTES} byte cap`);
+  }
+  const body = Buffer.from(await response.arrayBuffer());
+  if (body.length > MAX_ASSET_BYTES) {
+    throw new Error(`GET ${url} returned ${body.length} bytes, which is past the ${MAX_ASSET_BYTES} byte cap`);
+  }
+  return body;
+}
+async function fetchText(url, options) {
+  return (await fetchBytes(url, options)).toString("utf8");
+}
+function parseChecksums(text) {
+  const digests = /* @__PURE__ */ new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/i);
+    if (match?.[1] && match[2]) digests.set(match[2].trim(), match[1].toLowerCase());
+  }
+  return digests;
+}
+
+// src/forge.ts
+var FORGES = /* @__PURE__ */ new Set(["github", "forgejo"]);
+function releaseUrl(release, tag, githubApiUrl) {
+  const repoPath = `/repos/${release.owner}/${release.repo}`;
+  const encoded = encodeURIComponent(tag);
+  if (release.forge === "github") return `${githubApiUrl}${repoPath}/releases/tags/${encoded}`;
+  return `${release.host.replace(/\/$/, "")}/api/v1${repoPath}/releases/tags/${encoded}`;
+}
+function forgeHeaders(release, token) {
+  if (!token) return { Accept: "application/json" };
+  const scheme = release.forge === "github" ? "Bearer" : "token";
+  return { Accept: "application/json", Authorization: `${scheme} ${token}` };
+}
+async function fetchRelease(release, tag, { token = "", githubApiUrl = "https://api.github.com", fetchImpl = fetch } = {}) {
+  if (!FORGES.has(release.forge)) {
+    throw new Error(`the manifest asks for a ${release.forge} release, and the action reads github or forgejo`);
+  }
+  const response = await fetchImpl(releaseUrl(release, tag, githubApiUrl), {
+    headers: forgeHeaders(release, token),
+    redirect: "follow"
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`the ${release.forge} release lookup for ${tag} answered ${response.status} ${response.statusText}`);
+  }
+  const document = await response.json();
+  const assets = Array.isArray(document.assets) ? document.assets : [];
+  return {
+    tag: document.tag_name ?? tag,
+    assets: assets.filter((asset) => typeof asset.name === "string" && typeof asset.browser_download_url === "string").map((asset) => ({
+      name: asset.name,
+      url: asset.browser_download_url,
+      size: asset.size ?? 0,
+      digest: asset.digest ?? null
+    }))
+  };
+}
+
+// src/template.ts
+function lookup(data, path) {
+  return path.split(".").reduce((node, key) => {
+    if (node === null || node === void 0 || typeof node !== "object" || Array.isArray(node)) {
+      return void 0;
+    }
+    return node[key];
+  }, data);
+}
+function render(source, data) {
+  return source.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, path) => {
+    const value = lookup(data, path);
+    if (value === void 0 || value === null) {
+      throw new Error(`the template wants ${path} and the values have no such path`);
+    }
+    return String(value);
+  });
+}
+
+// src/version.ts
+var TAG = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
+var FORMULA_VERSION = /^\s*version\s+"([^"]+)"\s*$/m;
+function parseTag(tag) {
+  const match = String(tag ?? "").match(TAG);
+  return match?.[1] ?? null;
+}
+function parseVersion(version) {
+  const [core = "", tail = ""] = version.split("+");
+  const [numbers = "", prerelease = ""] = core.split("-");
+  return {
+    numbers: numbers.split(".").map((part) => Number.parseInt(part, 10) || 0),
+    prerelease: prerelease ? prerelease.split(".") : []
+  };
+  void tail;
+}
+function compareVersions(left, right) {
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  for (let index = 0; index < Math.max(a.numbers.length, b.numbers.length); index += 1) {
+    const difference = (a.numbers[index] ?? 0) - (b.numbers[index] ?? 0);
+    if (difference !== 0) return difference < 0 ? -1 : 1;
+  }
+  if (a.prerelease.length === 0 && b.prerelease.length > 0) return 1;
+  if (a.prerelease.length > 0 && b.prerelease.length === 0) return -1;
+  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index += 1) {
+    const one = a.prerelease[index];
+    const two = b.prerelease[index];
+    if (one === two) continue;
+    if (one === void 0) return -1;
+    if (two === void 0) return 1;
+    const oneIsNumber = /^\d+$/.test(one);
+    const twoIsNumber = /^\d+$/.test(two);
+    if (oneIsNumber && twoIsNumber) return Number(one) < Number(two) ? -1 : 1;
+    if (oneIsNumber) return -1;
+    if (twoIsNumber) return 1;
+    return one < two ? -1 : 1;
+  }
+  return 0;
+}
+function formulaVersion(source) {
+  const match = String(source ?? "").match(FORMULA_VERSION);
+  return match?.[1] ?? null;
+}
+
+// src/release.ts
+var KINDS = /* @__PURE__ */ new Set(["formula", "cask"]);
+var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "bin", "target", "release", "assets"];
+function checkManifest(manifest, packageName, path) {
+  const missing = REQUIRED_KEYS.filter((key) => manifest[key] === void 0);
+  if (missing.length > 0) throw new Error(`${path} is missing ${missing.join(", ")}`);
+  if (manifest.package !== packageName) throw new Error(`${path} declares the package ${manifest.package}`);
+  if (!KINDS.has(String(manifest.kind))) {
+    throw new Error(`${path} asks for the kind ${manifest.kind}, and the tap holds formula or cask`);
+  }
+  return manifest;
+}
+async function loadManifest(tap, packageName) {
+  const path = `packages/${packageName}.json`;
+  const file = await tap.readFile(path);
+  if (!file) throw new Error(`the tap has no ${path}, so there is nothing to release`);
+  return checkManifest(JSON.parse(file.content), packageName, path);
+}
+async function loadTemplate(tap, manifest) {
+  const path = manifest.target.template;
+  const file = await tap.readFile(path);
+  if (!file) throw new Error(`the manifest names ${path} as its template and the tap has no such file`);
+  return file.content;
+}
+function assetName(pattern, version) {
+  return pattern.replaceAll("{version}", version);
+}
+async function verifyAssets(manifest, version, release, { headers, fetchImpl = fetch }) {
+  const checksumName = manifest.assets.checksums;
+  const checksumAsset = release.assets.find((asset) => asset.name === checksumName);
+  if (!checksumAsset) throw new Error(`release ${release.tag} carries no ${checksumName}`);
+  const checksumText = await fetchText(checksumAsset.url, { headers, fetchImpl });
+  const declared = parseChecksums(checksumText);
+  if (declared.size === 0) throw new Error(`${checksumName} on ${release.tag} lists no digests`);
+  const platforms = {};
+  for (const [key, pattern] of Object.entries(manifest.assets.platforms)) {
+    const name = assetName(pattern, version);
+    const asset = release.assets.find((candidate) => candidate.name === name);
+    if (!asset) throw new Error(`release ${release.tag} carries no ${name}`);
+    const expected = declared.get(name);
+    if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`);
+    const digest = sha256(await fetchBytes(asset.url, { headers, fetchImpl }));
+    if (digest !== expected) {
+      throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
+    }
+    if (asset.digest && asset.digest !== `sha256:${digest}`) {
+      throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`);
+    }
+    platforms[key] = { name, url: asset.url, sha256: digest };
+  }
+  return platforms;
+}
+function templateValues(manifest, version, tag, platforms) {
+  const values = {
+    class: manifest.target.class ?? manifest.package,
+    package: manifest.package,
+    kind: manifest.kind,
+    version,
+    tag,
+    description: manifest.description,
+    homepage: manifest.homepage,
+    license: manifest.license,
+    bin: manifest.bin,
+    url: {},
+    sha256: {},
+    asset: {}
+  };
+  const url = values.url;
+  const sha = values.sha256;
+  const assets = values.asset;
+  for (const [key, asset] of Object.entries(platforms)) {
+    url[key] = asset.url;
+    sha[key] = asset.sha256;
+    assets[key] = asset.name;
+  }
+  return values;
+}
+async function prepareRelease(options) {
+  const {
+    packageName,
+    tag,
+    tap,
+    releaseToken = "",
+    githubApiUrl = "https://api.github.com",
+    fetchImpl = fetch,
+    log = () => {
+    }
+  } = options;
+  const manifest = await loadManifest(tap, packageName);
+  const template = await loadTemplate(tap, manifest);
+  const current = await tap.readFile(manifest.target.path);
+  const skipping = (reason) => ({
+    skipped: true,
+    reason,
+    version: "",
+    manifest,
+    rendered: "",
+    platforms: {},
+    current: current?.content ?? null,
+    changed: false
+  });
+  const version = parseTag(tag);
+  if (!version) return skipping(`${tag} is not a version tag, so there is nothing to release yet`);
+  const release = await fetchRelease(manifest.release, tag, { token: releaseToken, githubApiUrl, fetchImpl });
+  if (!release) {
+    return skipping(`the ${manifest.release.forge} host has no release tagged ${tag}, so there is nothing to release yet`);
+  }
+  log(`read release ${release.tag} with ${release.assets.length} assets`);
+  const headers = forgeHeaders(manifest.release, releaseToken);
+  const platforms = await verifyAssets(manifest, version, release, { headers, fetchImpl });
+  log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`);
+  const rendered = render(template, templateValues(manifest, version, tag, platforms));
+  const currentVersion = formulaVersion(current?.content);
+  if (currentVersion && compareVersions(version, currentVersion) < 0) {
+    throw new Error(`the tap carries ${currentVersion} and this run would write ${version}, so it stops instead of downgrading`);
+  }
+  return {
+    skipped: false,
+    reason: "",
+    version,
+    manifest,
+    rendered,
+    platforms,
+    current: current?.content ?? null,
+    changed: current?.content !== rendered
+  };
+}
+
+// src/cli.ts
+var USAGE = `tap-release reads the release behind a tag, checks its assets and updates a formula or a cask.
+
+Usage
+  tap-release --package <name> --tag <tag> [--print] [--check] [--write] [--json]
+
+Examples
+  tap-release --package go-template --tag v0.1.7 --print
+  tap-release --package go-template --tag v0.1.7 --check
+  tap-release --package go-template --tag v0.1.7 --write
+  tap-release --package go-template --tag v0.1.7 --json
+
+Flags
+  -p, --package <name>   package to release, matching packages/<name>.json
+  -t, --tag <tag>        release tag to read, such as v0.1.7 (required)
+      --root <dir>       tap checkout to read, the current directory by default
+      --print            write the rendered formula or cask to stdout
+      --check            exit 1 when the committed file does not match the release
+      --write            write the rendered file into the checkout
+      --json             print one result document on stdout
+  -q, --quiet            print nothing but the result
+  -h, --help             print this help
+
+Environment
+  RELEASE_TOKEN          token that reads a private forge release
+  HOMEBREW_FORGEJO_TOKEN token the formula itself sends on download, read here as a fallback
+
+This never opens a pull request and never pushes. It is the same work the action does,
+run against the checkout you are standing in.`;
+var EXIT_USAGE = 2;
+var write = (line) => {
+  process.stderr.write(`${line}
+`);
+};
+function parseCommandLine(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    allowPositionals: false,
+    options: {
+      package: { type: "string", short: "p" },
+      tag: { type: "string", short: "t" },
+      root: { type: "string" },
+      print: { type: "boolean", default: false },
+      check: { type: "boolean", default: false },
+      write: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
+      quiet: { type: "boolean", short: "q", default: false },
+      help: { type: "boolean", short: "h", default: false }
+    }
+  });
+  return values.help ? null : values;
+}
+function usageError(message) {
+  write(`tap-release: ${message}`);
+  write("");
+  write(USAGE);
+  process.exit(EXIT_USAGE);
+}
+async function main() {
+  let values;
+  try {
+    values = parseCommandLine(process.argv.slice(2));
+  } catch (error) {
+    usageError(error instanceof Error ? error.message : String(error));
+  }
+  if (values === null) {
+    process.stdout.write(`${USAGE}
+`);
+    process.exit(0);
+  }
+  if (!values.package) usageError("--package is required");
+  if (!values.tag) usageError("--tag is required");
+  if (values.print && values.json) usageError("--print and --json cannot share a run, pick one");
+  const releaseToken = process.env.RELEASE_TOKEN ?? process.env.HOMEBREW_FORGEJO_TOKEN ?? "";
+  const logger = createLogger({
+    secrets: [process.env.RELEASE_TOKEN, process.env.HOMEBREW_FORGEJO_TOKEN],
+    write: values.quiet ? () => {
+    } : write
+  });
+  const root = values.root ?? process.cwd();
+  const prepared = await prepareRelease({
+    packageName: values.package,
+    tag: values.tag,
+    tap: new LocalTap(root),
+    releaseToken,
+    log: logger
+  });
+  if (prepared.skipped) {
+    if (values.json) {
+      process.stdout.write(`${JSON.stringify({ skipped: true, reason: prepared.reason, changed: false })}
+`);
+    } else if (!values.quiet) {
+      write(prepared.reason);
+    }
+    return;
+  }
+  if (values.write && prepared.changed) {
+    await writeFile2(join2(root, prepared.manifest.target.path), prepared.rendered, "utf8");
+    logger(`wrote ${prepared.manifest.target.path}`);
+  }
+  if (values.print) process.stdout.write(prepared.rendered);
+  if (values.json) {
+    process.stdout.write(`${JSON.stringify({
+      skipped: false,
+      package: prepared.manifest.package,
+      kind: prepared.manifest.kind,
+      version: prepared.version,
+      target: prepared.manifest.target.path,
+      changed: prepared.changed,
+      assets: prepared.platforms
+    })}
+`);
+  } else if (!values.quiet) {
+    const word = prepared.changed ? "differs from" : "matches";
+    write(`${prepared.manifest.target.path} ${word} the release for ${prepared.version}`);
+  }
+  if (values.check && prepared.changed) {
+    logger(`${prepared.manifest.target.path} does not match the release, run with --write to update it`);
+    process.exitCode = 1;
+  }
+}
+try {
+  await main();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  write(`tap-release: ${redact(message, [process.env.RELEASE_TOKEN, process.env.HOMEBREW_FORGEJO_TOKEN])}`);
+  write("Run with --help to see the flags.");
+  process.exitCode = 1;
+}

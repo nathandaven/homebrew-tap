@@ -1,0 +1,190 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+import { GitHubTap } from "../src/github.ts"
+import { redact } from "../src/log.ts"
+import { TAP_TOKEN, startMockService } from "./helpers.ts"
+import type { MockHandler, MockService } from "./helpers.ts"
+
+/** A route table the github api tests answer from */
+type Routes = Record<string, MockHandler>
+
+/**
+ * Starts a mock github api that answers from a route table.
+ * @param routes the routes, keyed by method and path
+ * @returns the running api and a tap on it
+ */
+async function startApi(routes: Routes): Promise<{ service: MockService; tap: GitHubTap }> {
+  const service = await startMockService((request) => {
+    if (request.headers.authorization !== `Bearer ${TAP_TOKEN}`) {
+      return { status: 401, body: JSON.stringify({ message: "Bad credentials" }) }
+    }
+    const handler = routes[`${request.method} ${request.path}`]
+    return handler ? handler(request) : null
+  })
+
+  return {
+    service,
+    tap: new GitHubTap({ repository: "nathandaven/homebrew-tap", token: TAP_TOKEN, apiUrl: service.url }),
+  }
+}
+
+test("readFile decodes the base64 the api answers with", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/contents/packages/widget.json": () => ({
+      body: JSON.stringify({
+        type: "file",
+        encoding: "base64",
+        sha: "abc123",
+        content: Buffer.from('{"package":"widget"}', "utf8").toString("base64"),
+      }),
+    }),
+  })
+  t.after(() => api.service.close())
+
+  const file = await api.tap.readFile("packages/widget.json")
+  assert.equal(file?.content, '{"package":"widget"}')
+  assert.equal(file?.sha, "abc123")
+})
+
+test("readFile answers null for a path the repository does not hold", async (t) => {
+  const api = await startApi({})
+  t.after(() => api.service.close())
+  assert.equal(await api.tap.readFile("packages/missing.json"), null)
+})
+
+test("readFile sends the branch it was asked for", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb?ref=release%2Fwidget-0.1.7": () => ({
+      body: JSON.stringify({ type: "file", encoding: "base64", sha: "abc", content: Buffer.from("class Widget\n").toString("base64") }),
+    }),
+  })
+  t.after(() => api.service.close())
+
+  const file = await api.tap.readFile("Formula/widget.rb", "release/widget-0.1.7")
+  assert.equal(file?.content, "class Widget\n")
+})
+
+test("writeFile puts base64 content and the blob sha it found", async (t) => {
+  const writes: { branch: string; message: string; sha?: string; content: string }[] = []
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb?ref=release%2Fwidget-0.1.7": () => ({
+      body: JSON.stringify({ type: "file", encoding: "base64", sha: "oldsha", content: Buffer.from("old\n").toString("base64") }),
+    }),
+    "PUT /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb": (request) => {
+      writes.push(JSON.parse(request.body) as { branch: string; message: string; sha?: string; content: string })
+      return { body: JSON.stringify({ content: { sha: "newsha" } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.writeFile("Formula/widget.rb", "class Widget\n", { branch: "release/widget-0.1.7", message: "Update widget to 0.1.7" })
+
+  assert.equal(writes.length, 1)
+  const write = writes[0]
+  assert.ok(write)
+  assert.equal(write.branch, "release/widget-0.1.7")
+  assert.equal(write.message, "Update widget to 0.1.7")
+  assert.equal(write.sha, "oldsha")
+  assert.equal(Buffer.from(write.content, "base64").toString("utf8"), "class Widget\n")
+})
+
+test("writeFile leaves the sha out on a path that is not there yet", async (t) => {
+  const writes: Record<string, unknown>[] = []
+  const api = await startApi({
+    "PUT /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb": (request) => {
+      writes.push(JSON.parse(request.body) as Record<string, unknown>)
+      return { body: JSON.stringify({ content: { sha: "newsha" } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.writeFile("Formula/widget.rb", "class Widget\n", { branch: "release/widget-0.1.7", message: "Add widget" })
+  assert.equal("sha" in (writes[0] ?? {}), false)
+})
+
+test("ensureBranch leaves an existing branch alone", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release%2Fwidget-0.1.7": () => ({
+      body: JSON.stringify({ object: { sha: "abc" } }),
+    }),
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.ensureBranch("release/widget-0.1.7")
+  assert.equal(api.service.requests.some((request) => request.method === "POST"), false)
+})
+
+test("ensureBranch cuts a new branch off the default branch", async (t) => {
+  const posts: Record<string, unknown>[] = []
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "trunk" }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/trunk": () => ({ body: JSON.stringify({ object: { sha: "headsha" } }) }),
+    "POST /repos/nathandaven/homebrew-tap/git/refs": (request) => {
+      posts.push(JSON.parse(request.body) as Record<string, unknown>)
+      return { body: JSON.stringify({ ref: "refs/heads/new" }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.ensureBranch("release/widget-0.1.7")
+  assert.deepEqual(posts, [{ ref: "refs/heads/release/widget-0.1.7", sha: "headsha" }])
+})
+
+test("findPullRequest asks for the owner prefixed head and answers the first match", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/pulls?state=open&head=nathandaven%3Arelease%2Fwidget-0.1.7": () => ({
+      body: JSON.stringify([{ html_url: "https://github.com/nathandaven/homebrew-tap/pull/4" }]),
+    }),
+  })
+  t.after(() => api.service.close())
+
+  const found = await api.tap.findPullRequest("release/widget-0.1.7")
+  assert.equal(found?.url, "https://github.com/nathandaven/homebrew-tap/pull/4")
+})
+
+test("findPullRequest answers null when no pull request is open", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/pulls?state=open&head=nathandaven%3Arelease%2Fwidget-0.1.7": () => ({ body: "[]" }),
+  })
+  t.after(() => api.service.close())
+  assert.equal(await api.tap.findPullRequest("release/widget-0.1.7"), null)
+})
+
+test("openPullRequest posts the pull request and answers its url", async (t) => {
+  const posts: Record<string, unknown>[] = []
+  const api = await startApi({
+    "POST /repos/nathandaven/homebrew-tap/pulls": (request) => {
+      posts.push(JSON.parse(request.body) as Record<string, unknown>)
+      return { body: JSON.stringify({ html_url: "https://github.com/nathandaven/homebrew-tap/pull/5" }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  const opened = await api.tap.openPullRequest({
+    title: "Update widget to 0.1.7",
+    body: "bumps the formula",
+    head: "release/widget-0.1.7",
+    base: "main",
+  })
+
+  assert.equal(opened.url, "https://github.com/nathandaven/homebrew-tap/pull/5")
+  assert.deepEqual(posts, [
+    { title: "Update widget to 0.1.7", body: "bumps the formula", head: "release/widget-0.1.7", base: "main" },
+  ])
+})
+
+test("the api refuses a call the token cannot make", async (t) => {
+  const api = await startApi({})
+  t.after(() => api.service.close())
+
+  const stranger = new GitHubTap({ repository: "nathandaven/homebrew-tap", token: "not-the-token", apiUrl: api.service.url })
+  await assert.rejects(stranger.defaultBranch(), /answered 401/)
+})
+
+test("redact blanks a secret and leaves short values alone", () => {
+  const line = "posting with tap-token-value and a very short one"
+  assert.equal(redact(line, ["tap-token-value"]), "posting with *** and a very short one")
+  assert.equal(redact(line, ["abc"]), line)
+  assert.equal(redact(line, [undefined, ""]), line)
+})

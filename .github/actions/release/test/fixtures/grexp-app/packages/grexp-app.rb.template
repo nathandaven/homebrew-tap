@@ -1,0 +1,22 @@
+cask "{{package}}" do
+  version "{{version}}"
+  sha256 "{{sha256.universal}}"
+
+  url "{{url.universal}}",
+      verified: "git.daven.cc/nathan/grexp/"
+  name "Grexp"
+  desc "{{description}}"
+  homepage "{{homepage}}"
+
+  app "Grexp.app"
+
+  uninstall quit: "cc.daven.grexp",
+            login_item: "Grexp",
+            delete: "/Library/Application Support/Grexp"
+
+  zap trash: [
+    "~/Library/Application Support/Grexp",
+    "~/Library/Caches/cc.daven.grexp",
+    "~/Library/Preferences/cc.daven.grexp.plist",
+  ]
+end
