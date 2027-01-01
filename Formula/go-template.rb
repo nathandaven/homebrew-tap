@@ -1,7 +1,7 @@
 class GoTemplate < Formula
   desc "Starting point for a cobra command-line app"
   homepage "https://git.daven.cc/nathan/go-template"
-  version "0.1.8"
+  version "0.1.9"
   license "MIT"
 
   # the forgejo release is private, so the download only answers when a token rides along
@@ -19,25 +19,25 @@ class GoTemplate < Formula
 
   on_macos do
     on_arm do
-      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.8/go-template_0.1.8_darwin_arm64.tar.gz", headers: headers
-      sha256 "d6311027bda70431e754ba04572305e258bcccd5848669c27ba80304940bcdd6"
+      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.9/go-template_0.1.9_darwin_arm64.tar.gz", headers: headers
+      sha256 "34f86fa199f9fc2632c634c75a39a024cb15456ac37b34bc9504a72949643c58"
     end
 
     on_intel do
-      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.8/go-template_0.1.8_darwin_amd64.tar.gz", headers: headers
-      sha256 "0e4d278e523e4a16b772599307ee8ffbed1cf8bc70b277fe1bf85cbdd67afd8f"
+      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.9/go-template_0.1.9_darwin_amd64.tar.gz", headers: headers
+      sha256 "6cf3d6d84beb8385b9fd8dd7996ee0b53e95277920252116db43a3decff7d8e4"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.8/go-template_0.1.8_linux_arm64.tar.gz", headers: headers
-      sha256 "70e4a83527854f3b9c306b199242c910949bf0692bc947a99d4283ac8937a515"
+      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.9/go-template_0.1.9_linux_arm64.tar.gz", headers: headers
+      sha256 "f48b06acacb995ffc8e59942823de18d5244d0ae9087aae672cbd433698317d2"
     end
 
     on_intel do
-      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.8/go-template_0.1.8_linux_amd64.tar.gz", headers: headers
-      sha256 "61d492b1789b1d48db02f62f94b3e2fa5cb68c32dc3fdac0ddd623e38ef5aacc"
+      url "https://git.daven.cc/nathan/go-template/releases/download/v0.1.9/go-template_0.1.9_linux_amd64.tar.gz", headers: headers
+      sha256 "9a2fe76bea558099c64ad1a16929e1512dc2f04ae4089dbb96fd99bb43a9734a"
     end
   end
 
