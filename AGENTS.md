@@ -39,8 +39,12 @@ pnpm typecheck
 pnpm build
 pnpm test
 pnpm check:dist
-ruby -c ../../../Formula/*.rb
-brew style --fix Formula/<name>.rb
+cd ../../..
+ruby -c Formula/*.rb Casks/*.rb
+brew tap nathandaven/tap "$PWD"
+brew trust nathandaven/tap
+brew style --except FormulaAudit/LivecheckUrlSymbol nathandaven/tap
+brew audit --strict nathandaven/tap/<name>
 ```
 
 `brew style` on a loose formula reports two cops the tap config excludes. Run it against the tap once the formula is in place. On its own, ignore `Style/Documentation` and `Style/FrozenStringLiteralComment`.

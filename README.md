@@ -6,16 +6,28 @@ The central tap for every nathan release: private Forgejo builds at [git.daven.c
 
 ```bash
 brew tap nathandaven/tap
+brew trust nathandaven/tap
 brew install go-template
 ```
 
-Or reach one formula without adding the tap:
+A third-party tap has to be trusted before Homebrew 7 loads a formula from it, so `brew trust` comes before the install. Name one formula to trust it alone:
+
+```bash
+brew trust --formula nathandaven/tap/go-template
+```
+
+Or reach the formula without tapping at all, which trusts it on the way:
 
 ```bash
 brew install nathandaven/tap/go-template
 ```
 
-A cask installs the same way, and takes `--cask`.
+A cask works the same way, with `--cask` on the trust and install lines:
+
+```bash
+brew trust --cask nathandaven/tap/grexp-app
+brew install --cask nathandaven/tap/grexp-app
+```
 
 ## Private Forgejo releases
 

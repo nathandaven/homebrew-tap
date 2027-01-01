@@ -111,9 +111,10 @@ The action never runs the build tool. It reads the release the tool already publ
 
 - `package` must match the file name.
 - `kind` is `formula` or `cask`, which is what the pull request body calls the file. The manifest still names the exact path, so the two cannot drift.
-- `description`, `homepage`, `license` and `bin` go into the tap file. `description` has to start with a capital letter and stay under 80 characters.
+- `description`, `homepage` and `license` go into the tap file, and `bin` too for a formula. The action checks the description the way `brew audit` does: a capital first, and 80 characters at most. A formula must carry a `bin`, and a cask must not.
 - `target.path` is the file to write, and `target.template` is the file to render. `target.class` is the Ruby class name, which a formula needs and a cask does not.
 - `release.forge` is `github` or `forgejo`. `release.host` is the forge base url, which the action only needs for Forgejo. `release.owner` and `release.repo` name the source repository.
+- `release.token-env` is the environment variable name a private release reads its download token from. It reaches the template as `{{token-env}}`, so one template serves a Forgejo release and a public GitHub one.
 - `assets.checksums` is the checksums file name, and `assets.platforms` maps a template key to an asset name pattern. The pattern takes `{version}`. A single universal build uses one key, such as `universal`.
 
 `packages/<package>.rb.template` is the tap file, with `{{ }}` placeholders for the values above. Each platform key becomes `{{url.<key>}}`, `{{sha256.<key>}}` and `{{asset.<key>}}`. The renderer stops on a placeholder it has no value for, so a file never goes out with a blank in it.

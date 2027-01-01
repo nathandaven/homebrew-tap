@@ -9,7 +9,7 @@ class GoTemplate < Formula
   headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
 
   livecheck do
-    # every url above is a release asset, so the tag list has to come from the git remote
+    # the download urls point at release assets, so the tag list comes from the git remote
     url "ssh://git@ssh.git.daven.cc/nathan/go-template.git"
     strategy :git
     regex(/^v(\d+\.\d+\.\d+)$/i)

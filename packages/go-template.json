@@ -15,7 +15,6 @@
     "host": "https://git.daven.cc",
     "owner": "nathan",
     "repo": "go-template",
-    "private": true,
     "token-env": "HOMEBREW_FORGEJO_TOKEN"
   },
   "assets": {
