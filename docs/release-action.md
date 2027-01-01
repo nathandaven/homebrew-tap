@@ -12,14 +12,14 @@ The action knows nothing about how the release was built. It reads what a projec
 4. Downloads the checksums file, then every asset the manifest declares. Each asset must hash to the line the checksums file gives it, and to the digest the release publishes when it has one. A missing asset or a hash that does not match stops the run before anything is written.
 5. Renders the template into the path the manifest names, either `Formula/<package>.rb` or `Casks/<package>.rb`.
 6. Compares the result with the file already on the tap. No difference means nothing to do. An older version than the tap carries stops the run, so a package only moves forward.
-7. Commits to `release/<package>-<version>`, and opens a pull request, or updates the one already open on that branch. It never merges.
+7. Commits to `release/<package>-<version>`, and opens a pull request, or updates the one already open on that branch. It never merges. The action owns this branch and resets it to the default branch before each changed run. Put review changes in the manifest or template, not in direct commits to the release branch.
 
 ## Inputs
 
 - `package` (required) is the package to release. It names `packages/<package>.json` in the tap.
 - `tag` is the release tag, such as `v0.1.7`. Leave it empty and the action reads the workflow ref name, so a release workflow only has to pass the package.
 - `tap-token` (required) is what writes the branch and opens the pull request on the tap.
-- `release-token` (required) is what reads the release and downloads its assets. It can be empty for a public GitHub release.
+- `release-token` is optional. It reads the release and downloads its assets when the forge requires authentication. Leave it empty for a public release.
 - `tap-repository` is the tap to write to, `nathandaven/homebrew-tap` by default.
 
 ## Outputs

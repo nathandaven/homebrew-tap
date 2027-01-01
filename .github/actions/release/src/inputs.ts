@@ -1,3 +1,5 @@
+import { checkRepository } from "./paths.ts"
+
 /** The prefix the runner puts in front of every input it exports */
 const PREFIX = "INPUT_"
 
@@ -12,4 +14,15 @@ const PREFIX = "INPUT_"
 export function readInput(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const value = env[`${PREFIX}${name.replaceAll(" ", "_").toUpperCase()}`]
   return value && value.trim() !== "" ? value.trim() : undefined
+}
+
+/**
+ * Reads and validates an owner/name repository input.
+ * @param name the input name as action.yml spells it
+ * @param env the environment to read, which a test can replace
+ * @returns the repository, or undefined when the input is empty
+ */
+export function readRepository(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const value = readInput(name, env)
+  return value === undefined ? undefined : checkRepository(value)
 }

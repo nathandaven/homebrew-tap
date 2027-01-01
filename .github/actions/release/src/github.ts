@@ -1,3 +1,4 @@
+import { checkBaseUrl } from "./urls.ts"
 import type { PullRequest, TapFile, WritableTap } from "./release.ts"
 
 /** One page of a file in the contents api */
@@ -18,14 +19,66 @@ interface RepositoryDocument {
   default_branch?: string
 }
 
+/** The statuses the api answers with when something else got there first */
+const CONFLICTS = new Set([409, 422])
+
+/** An api answer the action could not use, kept whole so a caller can tell a race from a failure */
+export class ApiError extends Error {
+  readonly status: number
+  readonly body: string
+
+  /**
+   * @param message what went wrong
+   * @param status the http status the api answered with
+   * @param body the body the api answered with
+   */
+  constructor(message: string, status: number, body: string) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+    this.body = body
+  }
+
+  /** Says whether another run, or a person, changed the same thing first */
+  get raced(): boolean {
+    return CONFLICTS.has(this.status) || /already exists/i.test(this.body)
+  }
+}
+
 /**
- * Builds the ref path for a branch, keeping the slashes that a ref name carries.
+ * Encodes a ref name a segment at a time, keeping the slashes that separate the segments.
+ * @param branch the branch name
+ * @returns the encoded ref name
+ */
+function encodeRef(branch: string): string {
+  return branch.split("/").map((segment) => encodeURIComponent(segment)).join("/")
+}
+
+/**
+ * Encodes a path a segment at a time, so only the separators reach the api raw.
+ * @param path a relative path inside the repository
+ * @returns the encoded path
+ */
+function encodePath(path: string): string {
+  return path.split("/").map((segment) => encodeURIComponent(segment)).join("/")
+}
+
+/**
+ * Builds the ref path for reading a branch, which the api spells in the singular.
  * @param branch the branch name
  * @returns the api path below the repository
  */
-function refPath(branch: string): string {
-  const encoded = branch.split("/").map((segment) => encodeURIComponent(segment)).join("/")
-  return `/git/ref/heads/${encoded}`
+export function readRefPath(branch: string): string {
+  return `/git/ref/heads/${encodeRef(branch)}`
+}
+
+/**
+ * Builds the ref path for moving a branch, which the api spells in the plural.
+ * @param branch the branch name
+ * @returns the api path below the repository
+ */
+export function updateRefPath(branch: string): string {
+  return `/git/refs/heads/${encodeRef(branch)}`
 }
 
 /** What a tap client needs to reach a repository */
@@ -52,7 +105,7 @@ export class GitHubTap implements WritableTap {
   constructor({ repository, token, apiUrl = "https://api.github.com", fetchImpl = fetch }: GitHubTapOptions) {
     this.repository = repository
     this.token = token
-    this.apiUrl = apiUrl.replace(/\/$/, "")
+    this.apiUrl = checkBaseUrl(apiUrl)
     this.fetchImpl = fetchImpl
   }
 
@@ -79,7 +132,11 @@ export class GitHubTap implements WritableTap {
     if (response.status === 404) return null
     if (response.status === 204) return null
     if (!response.ok) {
-      throw new Error(`${method} ${path} on ${this.repository} answered ${response.status} ${response.statusText}`)
+      throw new ApiError(
+        `${method} ${path} on ${this.repository} answered ${response.status} ${response.statusText}`,
+        response.status,
+        await response.text().catch(() => ""),
+      )
     }
     return (await response.json()) as T
   }
@@ -92,7 +149,7 @@ export class GitHubTap implements WritableTap {
    */
   async readFile(path: string, ref?: string): Promise<TapFile | null> {
     const query = ref ? `?ref=${encodeURIComponent(ref)}` : ""
-    const document = await this.call<FileDocument>("GET", `/contents/${path}${query}`)
+    const document = await this.call<FileDocument>("GET", `/contents/${encodePath(path)}${query}`)
     if (!document || document.type !== "file" || document.content === undefined) return null
     return {
       content: Buffer.from(document.content, document.encoding === "base64" ? "base64" : "utf8").toString("utf8"),
@@ -102,19 +159,31 @@ export class GitHubTap implements WritableTap {
 
   /**
    * Writes a file to a branch, committing with the given message.
+   * A run that lost the race reads the file back and stops when the content already matches.
    * @param path the path inside the repository
    * @param content the utf8 content to write
    * @param options the branch to commit onto and the commit message
    * @returns resolves once the commit exists
    */
   async writeFile(path: string, content: string, { branch, message }: { branch: string; message: string }): Promise<void> {
-    const existing = await this.readFile(path, branch)
-    await this.call("PUT", `/contents/${path}`, {
-      message,
-      content: Buffer.from(content, "utf8").toString("base64"),
-      branch,
-      ...(existing ? { sha: existing.sha } : {}),
-    })
+    let existing = await this.readFile(path, branch)
+    if (existing?.content === content) return
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await this.call("PUT", `/contents/${encodePath(path)}`, {
+          message,
+          content: Buffer.from(content, "utf8").toString("base64"),
+          branch,
+          ...(existing ? { sha: existing.sha } : {}),
+        })
+        return
+      } catch (error) {
+        if (!(error instanceof ApiError) || !error.raced || attempt > 0) throw error
+        existing = await this.readFile(path, branch)
+        if (existing?.content === content) return
+      }
+    }
   }
 
   /**
@@ -127,24 +196,41 @@ export class GitHubTap implements WritableTap {
   }
 
   /**
-   * Creates the branch at the head of the default branch, and leaves an existing one alone.
-   * @param branch the branch to create
-   * @returns resolves once the branch exists
+   * Makes the branch sit at the head of the default branch, whether it exists or not.
+   * A branch left over from an earlier run moves back to the base, so the new commit never
+   * stacks on what it was holding. A branch another run just created is confirmed and reset,
+   * rather than reported as a failure.
+   * @param branch the branch to prepare
+   * @returns resolves once the branch sits at the base head
    */
   async ensureBranch(branch: string): Promise<void> {
     const base = await this.defaultBranch()
-    const head = await this.call<RefDocument>("GET", `${refPath(base)}`)
+    const head = await this.call<RefDocument>("GET", readRefPath(base))
     const baseSha = head?.object?.sha
     if (!baseSha) throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`)
 
-    const existing = await this.call<RefDocument>("GET", `${refPath(branch)}`)
-    if (existing) {
-      // a branch left over from an earlier run, or from a merged release, must start over
-      // at the base head, or the new commit lands on top of whatever it was holding
-      await this.call("PATCH", `${refPath(branch)}`, { sha: baseSha, force: true })
+    if (await this.call<RefDocument>("GET", readRefPath(branch))) {
+      await this.resetBranch(branch, baseSha)
       return
     }
-    await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: baseSha })
+
+    try {
+      await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: baseSha })
+    } catch (error) {
+      if (!(error instanceof ApiError) || !error.raced) throw error
+      if (!(await this.call<RefDocument>("GET", readRefPath(branch)))) throw error
+      await this.resetBranch(branch, baseSha)
+    }
+  }
+
+  /**
+   * Points an existing branch at a commit, whatever it was pointing at before.
+   * @param branch the branch to move
+   * @param sha the commit it has to sit at
+   * @returns resolves once the branch moved
+   */
+  private async resetBranch(branch: string, sha: string): Promise<void> {
+    await this.call("PATCH", updateRefPath(branch), { sha, force: true })
   }
 
   /**
@@ -163,13 +249,21 @@ export class GitHubTap implements WritableTap {
   }
 
   /**
-   * Opens a pull request. This never merges, because a person reviews the formula.
+   * Opens a pull request, and answers with the one already open when another run got there first.
+   * This never merges, because a person reviews the tap file.
    * @param input the title, body, head branch and base branch of the pull request
    * @returns the pull request that now exists
    */
   async openPullRequest(input: { title: string; body: string; head: string; base: string }): Promise<PullRequest> {
-    const document = await this.call<{ html_url?: string }>("POST", "/pulls", input)
-    if (!document?.html_url) throw new Error(`the pull request for ${input.head} came back without a url`)
-    return { url: document.html_url }
+    try {
+      const document = await this.call<{ html_url?: string }>("POST", "/pulls", input)
+      if (!document?.html_url) throw new Error(`the pull request for ${input.head} came back without a url`)
+      return { url: document.html_url }
+    } catch (error) {
+      if (!(error instanceof ApiError) || !error.raced) throw error
+      const found = await this.findPullRequest(input.head)
+      if (!found) throw error
+      return found
+    }
   }
 }

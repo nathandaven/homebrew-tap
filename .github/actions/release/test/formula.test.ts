@@ -27,23 +27,29 @@ test("every formula carries a livecheck", async () => {
   }
 })
 
-test("every livecheck reads tags over git with a version regex", async () => {
+test("every livecheck reads the git remote with a version regex", async () => {
   for (const { name, source } of await formulas()) {
     const block = source.match(/^  livecheck do\n([\s\S]*?)^  end$/m)
     assert.ok(block, `${name} has no livecheck block`)
 
     const body = block[1] ?? ""
-    assert.match(body, /^    url "ssh:\/\/git@/m, `${name} livecheck does not read a git remote over ssh`)
+    // a symbol, not a string, because every string url a formula holds is a release asset
+    assert.match(body, /^    url :head$/m, `${name} livecheck does not read the head url`)
     assert.match(body, /^    strategy :git$/m, `${name} livecheck does not use the git strategy`)
     assert.match(body, /regex\(\/\^v\(\\d\+\\\.\\d\+\\\.\\d\+\)\$\/i\)/, `${name} livecheck has no v-prefixed version regex`)
+
+    // the head url the livecheck points at is the git remote, and it sits above the livecheck
+    assert.match(source, /^  head "ssh:\/\/git@/m, `${name} has no ssh head url for the livecheck`)
+    assert.ok(source.indexOf('  head "') < source.indexOf("  livecheck do"), `${name} puts the livecheck above its head url`)
   }
 })
 
 test("the go-template formula keeps its private download headers and livecheck", async () => {
   const source = await readFile(`${TAP}Formula/go-template.rb`, "utf8")
 
+  assert.match(source, /^  head "ssh:\/\/git@ssh\.git\.daven\.cc\/nathan\/go-template\.git"$/m)
   assert.match(source, /^  livecheck do$/m)
-  assert.match(source, /^    url "ssh:\/\/git@ssh\.git\.daven\.cc\/nathan\/go-template\.git"/m)
+  assert.match(source, /^    url :head$/m)
   assert.match(source, /^    strategy :git$/m)
   assert.match(source, /^    regex\(\/\^v\(\\d\+\\\.\\d\+\\\.\\d\+\)\$\/i\)$/m)
 

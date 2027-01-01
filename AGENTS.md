@@ -43,13 +43,13 @@ cd ../../..
 ruby -c Formula/*.rb Casks/*.rb
 brew tap nathandaven/tap "$PWD"
 brew trust nathandaven/tap
-brew style --except FormulaAudit/LivecheckUrlSymbol nathandaven/tap
+brew style nathandaven/tap
 brew audit --strict nathandaven/tap/<name>
 ```
 
 `brew style` on a loose formula reports two cops the tap config excludes. Run it against the tap once the formula is in place. On its own, ignore `Style/Documentation` and `Style/FrozenStringLiteralComment`.
 
-Run the tap style with `--except FormulaAudit/LivecheckUrlSymbol`. Every download url here is a release asset, so a livecheck that reads tags over ssh can never be `url :stable`, and that cop fires on the livecheck url instead.
+Every download url here is a release asset, so a livecheck cannot point at one. The formula names the git remote as its `head` and reads tags from that symbol instead, which keeps both the livecheck and the style cops happy.
 
 ## Rules
 
@@ -58,4 +58,5 @@ Run the tap style with `--except FormulaAudit/LivecheckUrlSymbol`. Every downloa
 - Keep the action free of runtime dependencies, so a Forgejo runner needs no registry. pnpm only, never npm or npx.
 - Install and uninstall logic belongs in the template, because it is the part that differs by project.
 - Nothing here merges a pull request. A person merges it.
+- Release branches belong to the action. It resets them to `main`, so review edits belong in the manifest or template.
 - Tokens stay in the environment. Never print one, and never write one into a fixture.

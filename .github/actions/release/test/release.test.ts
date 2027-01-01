@@ -327,7 +327,11 @@ test("a cask needs no bin, so a manifest without one releases fine", async () =>
   const { bin: _bin, ...cask } = declared
   const tap = new MemoryTap({
     files: {
-      "packages/widget.json": JSON.stringify({ ...cask, kind: "cask" }),
+      "packages/widget.json": JSON.stringify({
+        ...cask,
+        kind: "cask",
+        target: { ...declared.target, path: "Casks/widget.rb" },
+      }),
       "packages/widget.rb.template": TEMPLATE,
     },
   })
@@ -402,4 +406,91 @@ test("an asset with no line in the checksums file stops the run", async (t) => {
 test("assetName expands the version placeholder and leaves other text alone", () => {
   assert.equal(assetName("widget_{version}_x.tar.gz", "1.2.3"), "widget_1.2.3_x.tar.gz")
   assert.equal(assetName("widget.tar.gz", "1.2.3"), "widget.tar.gz")
+})
+
+test("a committed file with no version line stops the run instead of being overwritten", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { formula: 'url "https://example.test/widget.tar.gz"\n' })
+  await assert.rejects(
+    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN }),
+    /no version line the action can read/,
+  )
+})
+
+test("a committed version the comparison cannot order stops the run", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { formula: '  version "latest"\n' })
+  await assert.rejects(
+    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN }),
+    /cannot order against/,
+  )
+})
+
+test("a lower tag never replaces a higher version already in the tap", async (t) => {
+  const service = await forge({ version: "0.1.9" })
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { formula: '  version "0.1.10"\n' })
+  await assert.rejects(
+    prepareRelease({ packageName: "widget", tag: "v0.1.9", tap, releaseToken: RELEASE_TOKEN }),
+    /instead of downgrading/,
+  )
+})
+
+test("ten comes after nine, so a bump from 0.1.9 to 0.1.10 goes through", async (t) => {
+  const service = await forge({ version: "0.1.10" })
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url, { formula: '  version "0.1.9"\n' })
+  const prepared = await prepareRelease({ packageName: "widget", tag: "v0.1.10", tap, releaseToken: RELEASE_TOKEN })
+  assert.equal(prepared.version, "0.1.10")
+  assert.equal(prepared.changed, true)
+})
+
+test("a manifest that points a cask into Formula never reaches the api", async () => {
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({
+        ...manifest("https://example.test"),
+        kind: "cask",
+        target: { path: "Formula/widget.rb", template: "packages/widget.rb.template" },
+      }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /has to sit directly under Casks/)
+})
+
+test("a package name that could reach another file never reaches the api", async () => {
+  const tap = new MemoryTap({ files: {} })
+  await assert.rejects(prepareRelease({ packageName: "../secrets", tag: "v0.1.7", tap }), /plain lowercase letters/)
+})
+
+test("a manifest whose host is not https never gets a token", async () => {
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify(manifest("http://forge.example.test")),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /has to be https/)
+})
+
+test("an asset the api points at another host never gets a token", async (t) => {
+  const { bodies, checksums } = releaseAssets(assetNames("0.1.7"))
+  // the release is honest about the digests, but one asset url points somewhere else
+  const service = await startForge({ version: "0.1.7", bodies, checksums, assetHost: "https://evil.example" })
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  await assert.rejects(
+    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN }),
+    /origin the manifest does not name/,
+  )
+  // the lookup carried the token, and no asset download ever started
+  assert.equal(service.requests.some((request) => request.path.startsWith("/assets/")), false)
 })

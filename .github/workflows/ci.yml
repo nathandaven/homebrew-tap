@@ -53,9 +53,7 @@ jobs:
           brew tap nathandaven/tap "$GITHUB_WORKSPACE"
           brew trust nathandaven/tap
       - name: style the tap
-        # every download url here is a release asset, so a `strategy :git` livecheck over ssh can
-        # never be `url :stable`, and that one cop is the only thing the forge forces us to skip
-        run: brew style --except FormulaAudit/LivecheckUrlSymbol nathandaven/tap
+        run: brew style nathandaven/tap
       - name: audit each formula
         run: |
           for formula in Formula/*.rb; do

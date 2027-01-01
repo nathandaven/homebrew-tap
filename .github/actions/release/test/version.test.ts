@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { compareVersions, formulaVersion, parseTag } from "../src/version.ts"
+import { compareVersions, formulaVersion, isVersion, parseTag } from "../src/version.ts"
 
 test("parseTag reads the version out of a tag and ignores a leading v", () => {
   assert.equal(parseTag("v0.1.7"), "0.1.7")
@@ -27,6 +27,11 @@ test("compareVersions orders releases and their prereleases", () => {
   assert.equal(compareVersions("1.0.0-rc.1", "1.0.0"), -1)
   assert.equal(compareVersions("1.0.0-rc.2", "1.0.0-rc.10"), -1)
   assert.equal(compareVersions("1.0.0+build.9", "1.0.0+build.1"), 0)
+  // the third number is a number, not a letter, so ten comes after nine
+  assert.equal(compareVersions("0.1.10", "0.1.9"), 1)
+  assert.equal(compareVersions("0.1.9", "0.1.10"), -1)
+  assert.equal(compareVersions("0.1.10-rc.1", "0.1.9"), 1)
+  assert.equal(compareVersions("0.2.0", "0.1.99"), 1)
 })
 
 test("formulaVersion reads the version stanza and answers null without one", () => {
@@ -39,4 +44,13 @@ test("formulaVersion reads the version stanza and answers null without one", () 
 test("a file that pins its version through the url reads as no version stanza", () => {
   const source = '  url "https://example.test/widget-0.1.7.tar.gz"\n  sha256 "abc"\n'
   assert.equal(formulaVersion(source), null)
+})
+
+test("isVersion takes a plain semver version and refuses anything else", () => {
+  for (const version of ["0.1.7", "10.20.30", "1.0.0-rc.1", "1.0.0+build.5", "1.0.0-rc.1+build.5"]) {
+    assert.equal(isVersion(version), true, version)
+  }
+  for (const version of ["", "latest", "v0.1.7", "0.1", "0.1.7.8", "1.0.0 ", ":latest", "0.1.7\n"]) {
+    assert.equal(isVersion(version), false, version)
+  }
 })

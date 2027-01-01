@@ -8,9 +8,11 @@ class GoTemplate < Formula
   token = ENV["HOMEBREW_FORGEJO_TOKEN"].to_s
   headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
 
+  # the source repo is the git remote, which is also where the release tags live
+  head "ssh://git@ssh.git.daven.cc/nathan/go-template.git"
+
   livecheck do
-    # the download urls point at release assets, so the tag list comes from the git remote
-    url "ssh://git@ssh.git.daven.cc/nathan/go-template.git"
+    url :head
     strategy :git
     regex(/^v(\d+\.\d+\.\d+)$/i)
   end

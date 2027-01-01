@@ -38,11 +38,11 @@ export HOMEBREW_FORGEJO_TOKEN=...
 brew install go-template
 ```
 
-Homebrew reads the variable at download time, so a `brew upgrade` needs it exported in that shell too. Without it the release answers 401 and the download stops. Keep the token out of your shell history by reading it from a file or a secret manager.
+Homebrew reads the variable at download time, so a `brew upgrade` needs it exported in that shell too. Without it the forge returns a login page or an authentication error, and the download stops. Keep the token out of your shell history by reading it from a file or a secret manager.
 
 ## Releases without hand editing
 
-`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, downloads the release assets, checks each one against the release checksums, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. It never merges, and a repeated run reuses the same branch and pull request.
+`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, downloads the release assets, checks each one against the release checksums, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. It never merges, and a repeated run reuses the same branch and pull request. The action resets that branch to `main` before writing, so review changes belong in the manifest or template.
 
 It reads published assets only, so it works the same for a GoReleaser project, a Rust `cargo dist` project and a Node/pnpm project. Nothing in it runs your build tool.
 

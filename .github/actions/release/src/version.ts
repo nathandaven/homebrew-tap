@@ -1,6 +1,9 @@
 /** A tag that carries a version, with the leading v optional */
 const TAG = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/
 
+/** A version on its own, which is what a tap file has to carry before it can be compared */
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+
 /** The version stanza at the top of a formula, indented by two spaces */
 const FORMULA_VERSION = /^\s*version\s+"([^"]+)"\s*$/m
 
@@ -21,18 +24,26 @@ export function parseTag(tag: string | undefined | null): string | null {
 }
 
 /**
+ * Says whether a string is a version the comparison can order.
+ * @param version the string to test
+ * @returns true when it is a plain semver version
+ */
+export function isVersion(version: string): boolean {
+  return VERSION.test(version)
+}
+
+/**
  * Splits a version into the numbers semver orders and the prerelease tail.
  * @param version a version such as 1.2.3-rc.1+build.5
  * @returns the parts to compare
  */
 function parseVersion(version: string): ParsedVersion {
-  const [core = "", tail = ""] = version.split("+")
+  const core = version.split("+")[0] ?? ""
   const [numbers = "", prerelease = ""] = core.split("-")
   return {
     numbers: numbers.split(".").map((part) => Number.parseInt(part, 10) || 0),
     prerelease: prerelease ? prerelease.split(".") : [],
   }
-  void tail
 }
 
 /**

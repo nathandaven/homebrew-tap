@@ -112,7 +112,7 @@ test("ensureBranch keeps the slashes a branch name carries", async (t) => {
       paths.push(request.path)
       return { body: JSON.stringify({ object: { sha: "oldsha" } }) }
     },
-    "PATCH /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": () => ({
+    "PATCH /repos/nathandaven/homebrew-tap/git/refs/heads/release/widget-0.1.7": () => ({
       body: JSON.stringify({ object: { sha: "basesha" } }),
     }),
   })
@@ -130,7 +130,7 @@ test("ensureBranch resets an existing branch to the default branch head", async 
     "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": () => ({
       body: JSON.stringify({ object: { sha: "leftover" } }),
     }),
-    "PATCH /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": (request) => {
+    "PATCH /repos/nathandaven/homebrew-tap/git/refs/heads/release/widget-0.1.7": (request) => {
       patches.push(JSON.parse(request.body) as Record<string, unknown>)
       return { body: JSON.stringify({ object: { sha: "basesha" } }) }
     },
@@ -217,4 +217,127 @@ test("redact blanks a secret and leaves short values alone", () => {
   assert.equal(redact(line, ["tap-token-value"]), "posting with *** and a very short one")
   assert.equal(redact(line, ["abc"]), line)
   assert.equal(redact(line, [undefined, ""]), line)
+})
+
+test("ensureBranch confirms a branch another run created instead of failing on the 422", async (t) => {
+  const patches: { path: string; body: Record<string, unknown> }[] = []
+  let reads = 0
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main" }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/main": () => ({ body: JSON.stringify({ object: { sha: "basesha" } }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": () => {
+      reads += 1
+      // missing on the first look, there on the second, because the other run got in between
+      return reads === 1 ? { status: 404, body: "no" } : { body: JSON.stringify({ object: { sha: "othersha" } }) }
+    },
+    "POST /repos/nathandaven/homebrew-tap/git/refs": () => ({
+      status: 422,
+      body: JSON.stringify({ message: "Reference already exists" }),
+    }),
+    "PATCH /repos/nathandaven/homebrew-tap/git/refs/heads/release/widget-0.1.7": (request) => {
+      patches.push({ path: request.path, body: JSON.parse(request.body) as Record<string, unknown> })
+      return { body: JSON.stringify({ object: { sha: "basesha" } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.ensureBranch("release/widget-0.1.7")
+
+  // the api spells the update in the plural, and the branch still ends up at the base head
+  assert.deepEqual(patches, [
+    { path: "/repos/nathandaven/homebrew-tap/git/refs/heads/release/widget-0.1.7", body: { sha: "basesha", force: true } },
+  ])
+})
+
+test("writeFile stops when another run already wrote the same content", async (t) => {
+  const content = "class Widget\n"
+  const puts: Record<string, unknown>[] = []
+  let reads = 0
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb?ref=release%2Fwidget-0.1.7": () => {
+      reads += 1
+      // the first read finds nothing, the second finds what the other run committed
+      return reads === 1
+        ? { status: 404, body: "no" }
+        : {
+            body: JSON.stringify({
+              type: "file",
+              encoding: "base64",
+              sha: "newsha",
+              content: Buffer.from(content, "utf8").toString("base64"),
+            }),
+          }
+    },
+    "PUT /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb": (request) => {
+      puts.push(JSON.parse(request.body) as Record<string, unknown>)
+      return { status: 409, body: JSON.stringify({ message: "Formula/widget.rb does not match 1234" }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.writeFile("Formula/widget.rb", content, { branch: "release/widget-0.1.7", message: "Update widget" })
+
+  // one attempt lost the race, and the write settled because the content was already there
+  assert.equal(puts.length, 1)
+  assert.equal("sha" in (puts[0] ?? {}), false)
+})
+
+test("writeFile retries once with the sha the other run committed", async (t) => {
+  const puts: Record<string, unknown>[] = []
+  let attempts = 0
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb?ref=release%2Fwidget-0.1.7": () => ({
+      body: JSON.stringify({ type: "file", encoding: "base64", sha: "oldsha", content: Buffer.from("class Old\n").toString("base64") }),
+    }),
+    "PUT /repos/nathandaven/homebrew-tap/contents/Formula/widget.rb": (request) => {
+      puts.push(JSON.parse(request.body) as Record<string, unknown>)
+      attempts += 1
+      return attempts === 1
+        ? { status: 409, body: JSON.stringify({ message: "is at 4321 but expected 1234" }) }
+        : { body: JSON.stringify({ content: { sha: "newsha" } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.writeFile("Formula/widget.rb", "class Widget\n", {
+    branch: "release/widget-0.1.7",
+    message: "Update widget",
+  })
+
+  assert.equal(puts.length, 2)
+  assert.equal(puts[1]?.sha, "oldsha")
+})
+
+test("openPullRequest answers the pull request another run opened on the same branch", async (t) => {
+  const api = await startApi({
+    "POST /repos/nathandaven/homebrew-tap/pulls": () => ({
+      status: 422,
+      body: JSON.stringify({ message: "A pull request already exists for nathandaven:release/widget-0.1.7" }),
+    }),
+    "GET /repos/nathandaven/homebrew-tap/pulls?state=open&head=nathandaven%3Arelease%2Fwidget-0.1.7": () => ({
+      body: JSON.stringify([{ html_url: "https://github.com/nathandaven/homebrew-tap/pull/6" }]),
+    }),
+  })
+  t.after(() => api.service.close())
+
+  const opened = await api.tap.openPullRequest({
+    title: "Update widget to 0.1.7",
+    body: "bumps the formula",
+    head: "release/widget-0.1.7",
+    base: "main",
+  })
+  assert.equal(opened.url, "https://github.com/nathandaven/homebrew-tap/pull/6")
+})
+
+test("a plain failure is not mistaken for a race", async (t) => {
+  const api = await startApi({
+    "POST /repos/nathandaven/homebrew-tap/pulls": () => ({ status: 500, body: "boom" }),
+    "GET /repos/nathandaven/homebrew-tap/pulls?state=open&head=nathandaven%3Arelease%2Fwidget-0.1.7": () => ({ body: "[]" }),
+  })
+  t.after(() => api.service.close())
+
+  await assert.rejects(
+    api.tap.openPullRequest({ title: "t", body: "b", head: "release/widget-0.1.7", base: "main" }),
+    /answered 500/,
+  )
 })

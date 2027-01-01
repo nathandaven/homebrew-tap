@@ -127,6 +127,7 @@ export interface ForgeOptions {
   repo?: string
   corrupt?: string
   token?: string
+  assetHost?: string
 }
 
 /**
@@ -146,6 +147,7 @@ export async function startForge(options: ForgeOptions): Promise<MockService> {
     repo = "widget",
     corrupt,
     token = RELEASE_TOKEN,
+    assetHost = "",
   } = options
   const state = { url: "" }
 
@@ -167,7 +169,7 @@ export async function startForge(options: ForgeOptions): Promise<MockService> {
             ...(forge === "github" && name !== checksumName
               ? { digest: `sha256:${digest(bodies.get(name) ?? Buffer.alloc(0))}` }
               : {}),
-            browser_download_url: `${state.url}/assets/${name}`,
+            browser_download_url: `${assetHost || state.url}/assets/${name}`,
           })),
         }),
       }

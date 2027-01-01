@@ -1,3 +1,5 @@
+import { checkBaseUrl } from "./urls.ts"
+
 /** The forge types the action knows how to read a release from */
 const FORGES = new Set(["github", "forgejo"])
 
@@ -72,6 +74,19 @@ export function forgeHeaders(release: ForgeReleaseSource, token: string): Record
 }
 
 /**
+ * Builds the headers an asset download wants, which differ from a json read.
+ * GitHub answers a release asset with its metadata unless the request asks for the bytes.
+ * @param release where the package publishes its releases
+ * @param token the release token, which may be empty on a public release
+ * @returns the headers to send
+ */
+export function downloadHeaders(release: ForgeReleaseSource, token: string): Record<string, string> {
+  if (!token) return {}
+  const scheme = release.forge === "github" ? "Bearer" : "token"
+  return { Accept: "application/octet-stream", Authorization: `${scheme} ${token}` }
+}
+
+/**
  * Reads a release by tag from the forge the manifest names.
  * @param release where the package publishes its releases
  * @param tag the tag to read
@@ -86,6 +101,8 @@ export async function fetchRelease(
   if (!FORGES.has(release.forge)) {
     throw new Error(`the manifest asks for a ${release.forge} release, and the action reads github or forgejo`)
   }
+  // the host is where a token goes, so it is checked before anything is sent there
+  if (release.forge === "forgejo") checkBaseUrl(release.host)
 
   const response = await fetchImpl(releaseUrl(release, tag, githubApiUrl), {
     headers: forgeHeaders(release, token),

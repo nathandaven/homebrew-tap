@@ -1,9 +1,11 @@
 import { fetchDigest, fetchText, parseChecksums } from "./download.ts"
-import { fetchRelease, forgeHeaders } from "./forge.ts"
+import { downloadHeaders, fetchRelease } from "./forge.ts"
 import type { ForgeRelease, ForgeReleaseSource } from "./forge.ts"
+import { checkPackageName, checkRepository, checkTargetPath, checkTemplatePath } from "./paths.ts"
 import { render } from "./template.ts"
 import type { TemplateValues } from "./template.ts"
-import { compareVersions, formulaVersion, parseTag } from "./version.ts"
+import { allowedOrigins, checkAssetUrl, checkBaseUrl } from "./urls.ts"
+import { compareVersions, formulaVersion, isVersion, parseTag } from "./version.ts"
 
 /** The two things the tap holds, which decide where a template renders to */
 const KINDS = new Set(["formula", "cask"])
@@ -13,6 +15,12 @@ const REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", 
 
 /** The longest description Homebrew takes, which its own audit enforces */
 const MAX_DESCRIPTION_LENGTH = 80
+
+/** A ruby class name, which lands in the rendered file as written */
+const CLASS_NAME = /^[A-Z][A-Za-z0-9]*$/
+
+/** An environment variable name, which lands in the rendered file inside ENV["..."] */
+const ENV_NAME = /^[A-Z][A-Z0-9_]*$/
 
 /** Where a package renders to, and what renders it */
 export interface PackageTarget {
@@ -128,7 +136,34 @@ function checkManifest(manifest: Partial<PackageManifest>, packageName: string, 
   if (!/^[A-Z]/.test(description)) {
     throw new Error(`${path} has a description that does not start with a capital, and brew audit asks for one`)
   }
-  return manifest as PackageManifest
+
+  const target = manifest.target
+  if (typeof target !== "object" || target === null) throw new Error(`${path} has no target object`)
+  const release = manifest.release
+  if (typeof release !== "object" || release === null) throw new Error(`${path} has no release object`)
+
+  // every path is checked before it is read or written, so nothing can step outside the tap
+  const checked: PackageManifest = {
+    ...(manifest as PackageManifest),
+    target: {
+      ...target,
+      path: checkTargetPath(String(target.path), String(manifest.kind)),
+      template: checkTemplatePath(String(target.template)),
+    },
+    release: { ...release, host: String(release.host ?? "") },
+  }
+
+  if (checked.target.class !== undefined && !CLASS_NAME.test(checked.target.class)) {
+    throw new Error(`${path} names the class ${checked.target.class}, and a ruby class is letters and digits`)
+  }
+  checkRepository(`${checked.release.owner}/${checked.release.repo}`)
+  if (checked.release.forge === "forgejo") checkBaseUrl(checked.release.host)
+
+  const tokenEnv = checked.release["token-env"]
+  if (tokenEnv !== undefined && !ENV_NAME.test(tokenEnv)) {
+    throw new Error(`${path} names the token variable ${tokenEnv}, and a variable name is capitals, digits and underscores`)
+  }
+  return checked
 }
 
 /**
@@ -138,7 +173,7 @@ function checkManifest(manifest: Partial<PackageManifest>, packageName: string, 
  * @returns the checked manifest
  */
 export async function loadManifest(tap: Tap, packageName: string): Promise<PackageManifest> {
-  const path = `packages/${packageName}.json`
+  const path = `packages/${checkPackageName(packageName)}.json`
   const file = await tap.readFile(path)
   if (!file) throw new Error(`the tap has no ${path}, so there is nothing to release`)
   return checkManifest(JSON.parse(file.content) as Partial<PackageManifest>, packageName, path)
@@ -179,13 +214,15 @@ export async function verifyAssets(
   manifest: PackageManifest,
   version: string,
   release: ForgeRelease,
-  { headers, fetchImpl = fetch }: { headers: Record<string, string>; fetchImpl?: typeof fetch },
+  { headers, origins, fetchImpl = fetch }: { headers: Record<string, string>; origins: string[]; fetchImpl?: typeof fetch },
 ): Promise<Record<string, VerifiedAsset>> {
   const checksumName = manifest.assets.checksums
   const checksumAsset = release.assets.find((asset) => asset.name === checksumName)
   if (!checksumAsset) throw new Error(`release ${release.tag} carries no ${checksumName}`)
 
-  const checksumText = await fetchText(checksumAsset.url, { headers, fetchImpl })
+  // a token only travels to an origin the manifest and the forge name, whatever the api hands back
+  const checksumUrl = checkAssetUrl(checksumAsset.url, origins)
+  const checksumText = await fetchText(checksumUrl, { headers, fetchImpl })
   const declared = parseChecksums(checksumText)
   if (declared.size === 0) throw new Error(`${checksumName} on ${release.tag} lists no digests`)
 
@@ -198,8 +235,9 @@ export async function verifyAssets(
     const expected = declared.get(name)
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`)
 
+    const url = checkAssetUrl(asset.url, origins)
     // streamed, because a cask holds a whole app bundle
-    const { sha256: digest } = await fetchDigest(asset.url, { headers, fetchImpl })
+    const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl })
     if (digest !== expected) {
       throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`)
     }
@@ -207,7 +245,7 @@ export async function verifyAssets(
       throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`)
     }
 
-    platforms[key] = { name, url: asset.url, sha256: digest }
+    platforms[key] = { name, url, sha256: digest }
   }
   return platforms
 }
@@ -344,15 +382,27 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
   }
   log(`read release ${release.tag} with ${release.assets.length} assets`)
 
-  const headers = forgeHeaders(manifest.release, releaseToken)
-  const platforms = await verifyAssets(manifest, version, release, { headers, fetchImpl })
+  // the committed file has to be readable before it is overwritten, or a bad edit goes unseen
+  const committed = current?.content
+  if (committed !== undefined) {
+    const currentVersion = formulaVersion(committed)
+    if (currentVersion === null) {
+      throw new Error(`${manifest.target.path} carries no version line the action can read, so it stops rather than overwrite it`)
+    }
+    if (!isVersion(currentVersion)) {
+      throw new Error(`${manifest.target.path} carries the version ${currentVersion}, which the action cannot order against ${version}`)
+    }
+    if (compareVersions(version, currentVersion) < 0) {
+      throw new Error(`the tap carries ${currentVersion} and this run would write ${version}, so it stops instead of downgrading`)
+    }
+  }
+
+  const headers = downloadHeaders(manifest.release, releaseToken)
+  const origins = allowedOrigins(manifest.release.host, githubApiUrl)
+  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl })
   log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`)
 
   const rendered = render(template, templateValues(manifest, version, tag, platforms))
-  const currentVersion = formulaVersion(current?.content)
-  if (currentVersion && compareVersions(version, currentVersion) < 0) {
-    throw new Error(`the tap carries ${currentVersion} and this run would write ${version}, so it stops instead of downgrading`)
-  }
 
   return {
     skipped: false,

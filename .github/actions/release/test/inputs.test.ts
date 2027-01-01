@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { readInput } from "../src/inputs.ts"
+import { readInput, readRepository } from "../src/inputs.ts"
 
 test("readInput keeps a hyphen, because the runner only turns spaces into underscores", () => {
   assert.equal(readInput("tap-token", { "INPUT_TAP-TOKEN": "a-token" }), "a-token")
@@ -26,4 +26,11 @@ test("readInput answers undefined for an empty or missing input", () => {
 
 test("readInput trims what the runner exported", () => {
   assert.equal(readInput("package", { INPUT_PACKAGE: "  go-template\n" }), "go-template")
+})
+
+test("readRepository accepts owner/name and refuses other paths", () => {
+  assert.equal(readRepository("tap-repository", { "INPUT_TAP-REPOSITORY": "nathan/tap" }), "nathan/tap")
+  assert.equal(readRepository("tap-repository", {}), undefined)
+  assert.throws(() => readRepository("tap-repository", { "INPUT_TAP-REPOSITORY": "../tap" }), /owner\/name/)
+  assert.throws(() => readRepository("tap-repository", { "INPUT_TAP-REPOSITORY": "nathan/tap/extra" }), /owner\/name/)
 })

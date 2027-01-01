@@ -72,3 +72,59 @@ test("parseChecksums reads both sha256sum spacings and skips other lines", () =>
   assert.equal(digests.get("spaced.tar.gz"), "c".repeat(64))
   assert.equal(digests.size, 3)
 })
+
+test("a redirect keeps the token on its own origin", async (t) => {
+  const seen: Record<string, string | undefined> = {}
+  const target = await startMockService((request) => {
+    seen.authorization = request.headers.authorization as string | undefined
+    return { body: Buffer.from("body"), contentType: "application/octet-stream" }
+  })
+  t.after(() => target.close())
+
+  const start = await startMockService(() => ({ status: 302, headers: { location: `${target.url}/moved` } }))
+  t.after(() => start.close())
+
+  const token = "a-secret-token-value"
+  await fetchDigest(`${start.url}/asset`, { headers: { Authorization: `token ${token}` } })
+
+  // the second origin is a plain http mock, so the action refuses to carry the token there
+  assert.equal(seen.authorization, undefined)
+})
+
+test("a redirect inside one origin keeps the token on the hop", async (t) => {
+  const seen: string[] = []
+  const start = await startMockService((request) => {
+    seen.push(String(request.headers.authorization ?? "none"))
+    // the first hop redirects to a second path on the same origin
+    if (request.path === "/asset") return { status: 307, headers: { location: "/moved" } }
+    return { body: Buffer.from("body"), contentType: "application/octet-stream" }
+  })
+  t.after(() => start.close())
+
+  await fetchDigest(`${start.url}/asset`, { headers: { Authorization: "token abc123" } })
+  assert.deepEqual(seen, ["token abc123", "token abc123"])
+})
+
+test("a redirect chain that never ends stops at the cap", async (t) => {
+  const service = await startMockService(() => ({ status: 302, headers: { location: "/again" } }))
+  t.after(() => service.close())
+
+  await assert.rejects(fetchDigest(`${service.url}/again`), /more than 5 redirects/)
+})
+
+test("a redirect to a plain http host is refused", async (t) => {
+  const service = await startMockService(() => ({ status: 302, headers: { location: "http://evil.example/x" } }))
+  t.after(() => service.close())
+
+  await assert.rejects(fetchDigest(`${service.url}/asset`), /has to be https/)
+})
+
+test("a redirect that carries credentials is refused", async (t) => {
+  const service = await startMockService(() => ({
+    status: 302,
+    headers: { location: "https://user:secret@evil.example/x" },
+  }))
+  t.after(() => service.close())
+
+  await assert.rejects(fetchDigest(`${service.url}/asset`), /user and password/)
+})

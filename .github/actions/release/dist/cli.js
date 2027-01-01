@@ -87,28 +87,101 @@ function createLogger({
 // src/download.ts
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
+
+// src/urls.ts
+var KNOWN_ORIGINS = ["https://github.com", "https://api.github.com", "https://objects.githubusercontent.com"];
+var MAX_REDIRECTS = 5;
+function isLoopback(hostname) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
+}
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+function safeUrl(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "<unparseable url>";
+  }
+}
+function checkShape(url, allowQuery) {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(parsed.hostname))) {
+    throw new Error(`${safeUrl(url)} has to be https, and only a loopback host may be http`);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(`${safeUrl(url)} carries a user and password, and the action will not send one`);
+  }
+  if (!allowQuery && parsed.search !== "") {
+    throw new Error(`${safeUrl(url)} carries a query, and a release asset url has no business having one`);
+  }
+  return parsed;
+}
+function checkBaseUrl(url) {
+  return checkShape(url, false).toString().replace(/\/$/, "");
+}
+function checkAssetUrl(url, allowedOrigins2) {
+  const parsed = checkShape(url, false);
+  if (!allowedOrigins2.includes(parsed.origin)) {
+    throw new Error(`${safeUrl(url)} is on an origin the manifest does not name`);
+  }
+  return parsed.toString();
+}
+function allowedOrigins(host, apiUrl) {
+  return [originOf(host), originOf(apiUrl), ...KNOWN_ORIGINS].filter((origin) => origin !== "");
+}
+function checkRedirectTarget(url) {
+  return checkShape(url, true).toString();
+}
+
+// src/download.ts
 var MAX_ASSET_BYTES = 8 * 1024 * 1024 * 1024;
 var MAX_CHECKSUM_BYTES = 4 * 1024 * 1024;
-async function open(url, { headers = {}, fetchImpl = fetch }) {
-  const response = await fetchImpl(url, { headers, redirect: "follow" });
-  if (!response.ok) {
-    throw new Error(`GET ${url} answered ${response.status} ${response.statusText}`);
+var REDIRECTS = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
+async function open(url, options) {
+  const { headers = {}, fetchImpl = fetch } = options;
+  const home = new URL(url).origin;
+  let target = url;
+  let sent = headers;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const response = await fetchImpl(target, { headers: sent, redirect: "manual" });
+    if (!REDIRECTS.has(response.status)) {
+      if (!response.ok) {
+        throw new Error(`GET ${safeUrl(target)} answered ${response.status} ${response.statusText}`);
+      }
+      return response;
+    }
+    const location = response.headers.get("location");
+    if (!location) {
+      throw new Error(`GET ${safeUrl(target)} answered ${response.status} with no location`);
+    }
+    target = checkRedirectTarget(new URL(location, target).toString());
+    sent = new URL(target).origin === home ? headers : {};
   }
-  return response;
+  throw new Error(`GET ${safeUrl(url)} took more than ${MAX_REDIRECTS} redirects`);
 }
 async function fetchDigest(url, { maxBytes = MAX_ASSET_BYTES, ...options } = {}) {
   const response = await open(url, options);
   const declared = Number(response.headers.get("content-length") ?? 0);
   if (declared > maxBytes) {
-    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${maxBytes} byte cap`);
+    throw new Error(`GET ${safeUrl(url)} declares ${declared} bytes, which is past the ${maxBytes} byte cap`);
   }
-  if (!response.body) throw new Error(`GET ${url} answered with no body`);
+  if (!response.body) throw new Error(`GET ${safeUrl(url)} answered with no body`);
   const hash = createHash("sha256");
   let bytes = 0;
   for await (const chunk of Readable.fromWeb(response.body)) {
     bytes += chunk.length;
     if (bytes > maxBytes) {
-      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap`);
+      throw new Error(`GET ${safeUrl(url)} ran past the ${maxBytes} byte cap`);
     }
     hash.update(chunk);
   }
@@ -116,13 +189,13 @@ async function fetchDigest(url, { maxBytes = MAX_ASSET_BYTES, ...options } = {})
 }
 async function fetchText(url, { maxBytes = MAX_CHECKSUM_BYTES, ...options } = {}) {
   const response = await open(url, options);
-  if (!response.body) throw new Error(`GET ${url} answered with no body`);
+  if (!response.body) throw new Error(`GET ${safeUrl(url)} answered with no body`);
   const chunks = [];
   let bytes = 0;
   for await (const chunk of Readable.fromWeb(response.body)) {
     bytes += chunk.length;
     if (bytes > maxBytes) {
-      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap, so it is not a checksums file`);
+      throw new Error(`GET ${safeUrl(url)} ran past the ${maxBytes} byte cap, so it is not a checksums file`);
     }
     chunks.push(Buffer.from(chunk));
   }
@@ -150,10 +223,16 @@ function forgeHeaders(release, token) {
   const scheme = release.forge === "github" ? "Bearer" : "token";
   return { Accept: "application/json", Authorization: `${scheme} ${token}` };
 }
+function downloadHeaders(release, token) {
+  if (!token) return {};
+  const scheme = release.forge === "github" ? "Bearer" : "token";
+  return { Accept: "application/octet-stream", Authorization: `${scheme} ${token}` };
+}
 async function fetchRelease(release, tag, { token = "", githubApiUrl = "https://api.github.com", fetchImpl = fetch } = {}) {
   if (!FORGES.has(release.forge)) {
     throw new Error(`the manifest asks for a ${release.forge} release, and the action reads github or forgejo`);
   }
+  if (release.forge === "forgejo") checkBaseUrl(release.host);
   const response = await fetchImpl(releaseUrl(release, tag, githubApiUrl), {
     headers: forgeHeaders(release, token),
     redirect: "follow"
@@ -173,6 +252,51 @@ async function fetchRelease(release, tag, { token = "", githubApiUrl = "https://
       digest: asset.digest ?? null
     }))
   };
+}
+
+// src/paths.ts
+var OUTPUT_FOLDERS = { formula: "Formula", cask: "Casks" };
+var PACKAGE_NAME = /^[a-z0-9][a-z0-9._-]*$/;
+var REPOSITORY = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+var FORBIDDEN = /[\\?#'"%\u0000-\u001f\u007f\s]/;
+function checkPackageName(name) {
+  if (!PACKAGE_NAME.test(name) || name === "." || name === "..") {
+    throw new Error(`the package name ${JSON.stringify(name)} is not plain lowercase letters, digits, a dot, a dash or an underscore`);
+  }
+  return name;
+}
+function checkRepository(repository) {
+  if (!REPOSITORY.test(repository) || repository.split("/").some((part) => part === "." || part === "..")) {
+    throw new Error(`the tap repository ${JSON.stringify(repository)} is not an owner/name pair`);
+  }
+  return repository;
+}
+function checkRelativePath(path, expected) {
+  if (path === "" || path.startsWith("/") || path.startsWith("~")) {
+    throw new Error(`the path ${JSON.stringify(path)} has to be relative to the tap root`);
+  }
+  if (FORBIDDEN.test(path)) {
+    throw new Error(`the path ${JSON.stringify(path)} carries a character the action will not follow`);
+  }
+  const segments = path.split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+    throw new Error(`the path ${JSON.stringify(path)} carries an empty or dot segment`);
+  }
+  if (segments.length !== 2 || segments[0] !== expected.folder) {
+    throw new Error(`the path ${JSON.stringify(path)} has to sit directly under ${expected.folder}/`);
+  }
+  if (!path.endsWith(expected.suffix)) {
+    throw new Error(`the path ${JSON.stringify(path)} has to end with ${expected.suffix}`);
+  }
+  return path;
+}
+function checkTargetPath(path, kind) {
+  const folder = OUTPUT_FOLDERS[kind];
+  if (!folder) throw new Error(`the tap holds formula or cask, not ${JSON.stringify(kind)}`);
+  return checkRelativePath(path, { folder, suffix: ".rb" });
+}
+function checkTemplatePath(path) {
+  return checkRelativePath(path, { folder: "packages", suffix: ".template" });
 }
 
 // src/template.ts
@@ -196,19 +320,22 @@ function render(source, data) {
 
 // src/version.ts
 var TAG = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;
+var VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 var FORMULA_VERSION = /^\s*version\s+"([^"]+)"\s*$/m;
 function parseTag(tag) {
   const match = String(tag ?? "").match(TAG);
   return match?.[1] ?? null;
 }
+function isVersion(version) {
+  return VERSION.test(version);
+}
 function parseVersion(version) {
-  const [core = "", tail = ""] = version.split("+");
+  const core = version.split("+")[0] ?? "";
   const [numbers = "", prerelease = ""] = core.split("-");
   return {
     numbers: numbers.split(".").map((part) => Number.parseInt(part, 10) || 0),
     prerelease: prerelease ? prerelease.split(".") : []
   };
-  void tail;
 }
 function compareVersions(left, right) {
   const a = parseVersion(left);
@@ -243,6 +370,8 @@ function formulaVersion(source) {
 var KINDS = /* @__PURE__ */ new Set(["formula", "cask"]);
 var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "target", "release", "assets"];
 var MAX_DESCRIPTION_LENGTH = 80;
+var CLASS_NAME = /^[A-Z][A-Za-z0-9]*$/;
+var ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 function checkManifest(manifest, packageName, path) {
   const missing = REQUIRED_KEYS.filter((key) => manifest[key] === void 0);
   if (missing.length > 0) throw new Error(`${path} is missing ${missing.join(", ")}`);
@@ -260,10 +389,32 @@ function checkManifest(manifest, packageName, path) {
   if (!/^[A-Z]/.test(description)) {
     throw new Error(`${path} has a description that does not start with a capital, and brew audit asks for one`);
   }
-  return manifest;
+  const target = manifest.target;
+  if (typeof target !== "object" || target === null) throw new Error(`${path} has no target object`);
+  const release = manifest.release;
+  if (typeof release !== "object" || release === null) throw new Error(`${path} has no release object`);
+  const checked = {
+    ...manifest,
+    target: {
+      ...target,
+      path: checkTargetPath(String(target.path), String(manifest.kind)),
+      template: checkTemplatePath(String(target.template))
+    },
+    release: { ...release, host: String(release.host ?? "") }
+  };
+  if (checked.target.class !== void 0 && !CLASS_NAME.test(checked.target.class)) {
+    throw new Error(`${path} names the class ${checked.target.class}, and a ruby class is letters and digits`);
+  }
+  checkRepository(`${checked.release.owner}/${checked.release.repo}`);
+  if (checked.release.forge === "forgejo") checkBaseUrl(checked.release.host);
+  const tokenEnv = checked.release["token-env"];
+  if (tokenEnv !== void 0 && !ENV_NAME.test(tokenEnv)) {
+    throw new Error(`${path} names the token variable ${tokenEnv}, and a variable name is capitals, digits and underscores`);
+  }
+  return checked;
 }
 async function loadManifest(tap, packageName) {
-  const path = `packages/${packageName}.json`;
+  const path = `packages/${checkPackageName(packageName)}.json`;
   const file = await tap.readFile(path);
   if (!file) throw new Error(`the tap has no ${path}, so there is nothing to release`);
   return checkManifest(JSON.parse(file.content), packageName, path);
@@ -277,11 +428,12 @@ async function loadTemplate(tap, manifest) {
 function assetName(pattern, version) {
   return pattern.replaceAll("{version}", version);
 }
-async function verifyAssets(manifest, version, release, { headers, fetchImpl = fetch }) {
+async function verifyAssets(manifest, version, release, { headers, origins, fetchImpl = fetch }) {
   const checksumName = manifest.assets.checksums;
   const checksumAsset = release.assets.find((asset) => asset.name === checksumName);
   if (!checksumAsset) throw new Error(`release ${release.tag} carries no ${checksumName}`);
-  const checksumText = await fetchText(checksumAsset.url, { headers, fetchImpl });
+  const checksumUrl = checkAssetUrl(checksumAsset.url, origins);
+  const checksumText = await fetchText(checksumUrl, { headers, fetchImpl });
   const declared = parseChecksums(checksumText);
   if (declared.size === 0) throw new Error(`${checksumName} on ${release.tag} lists no digests`);
   const platforms = {};
@@ -291,14 +443,15 @@ async function verifyAssets(manifest, version, release, { headers, fetchImpl = f
     if (!asset) throw new Error(`release ${release.tag} carries no ${name}`);
     const expected = declared.get(name);
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`);
-    const { sha256: digest } = await fetchDigest(asset.url, { headers, fetchImpl });
+    const url = checkAssetUrl(asset.url, origins);
+    const { sha256: digest } = await fetchDigest(url, { headers, fetchImpl });
     if (digest !== expected) {
       throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
     }
     if (asset.digest && asset.digest !== `sha256:${digest}`) {
       throw new Error(`${name} hashes to ${digest} and the release says ${asset.digest}`);
     }
-    platforms[key] = { name, url: asset.url, sha256: digest };
+    platforms[key] = { name, url, sha256: digest };
   }
   return platforms;
 }
@@ -359,14 +512,24 @@ async function prepareRelease(options) {
     return skipping(`the ${manifest.release.forge} host has no release tagged ${tag}, so there is nothing to release yet`);
   }
   log(`read release ${release.tag} with ${release.assets.length} assets`);
-  const headers = forgeHeaders(manifest.release, releaseToken);
-  const platforms = await verifyAssets(manifest, version, release, { headers, fetchImpl });
+  const committed = current?.content;
+  if (committed !== void 0) {
+    const currentVersion = formulaVersion(committed);
+    if (currentVersion === null) {
+      throw new Error(`${manifest.target.path} carries no version line the action can read, so it stops rather than overwrite it`);
+    }
+    if (!isVersion(currentVersion)) {
+      throw new Error(`${manifest.target.path} carries the version ${currentVersion}, which the action cannot order against ${version}`);
+    }
+    if (compareVersions(version, currentVersion) < 0) {
+      throw new Error(`the tap carries ${currentVersion} and this run would write ${version}, so it stops instead of downgrading`);
+    }
+  }
+  const headers = downloadHeaders(manifest.release, releaseToken);
+  const origins = allowedOrigins(manifest.release.host, githubApiUrl);
+  const platforms = await verifyAssets(manifest, version, release, { headers, origins, fetchImpl });
   log(`verified ${Object.keys(platforms).length} assets against ${manifest.assets.checksums}`);
   const rendered = render(template, templateValues(manifest, version, tag, platforms));
-  const currentVersion = formulaVersion(current?.content);
-  if (currentVersion && compareVersions(version, currentVersion) < 0) {
-    throw new Error(`the tap carries ${currentVersion} and this run would write ${version}, so it stops instead of downgrading`);
-  }
   return {
     skipped: false,
     reason: "",

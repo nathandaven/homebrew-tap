@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { Readable } from "node:stream"
+import { MAX_REDIRECTS, checkRedirectTarget, safeUrl } from "./urls.ts"
 
 /** The largest release asset the action will pull, which has to fit a desktop app bundle */
 export const MAX_ASSET_BYTES = 8 * 1024 * 1024 * 1024
@@ -29,18 +30,42 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
 }
 
+/** The statuses that carry a Location the action has to follow itself */
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
 /**
  * Opens a download and hands back the response, so the caller can decide how to read it.
+ * Redirects are followed by hand, and the headers only travel to the origin they were meant for,
+ * so a token cannot ride a redirect to wherever an asset points next.
  * @param url the url to fetch
- * @param options the headers to send and the fetch to use
+ * @param options the headers to send and the fetch to use, without the size cap, which the caller applies
  * @returns the response, once the server has answered
  */
-async function open(url: string, { headers = {}, fetchImpl = fetch }: FetchOptions): Promise<Response> {
-  const response = await fetchImpl(url, { headers, redirect: "follow" })
-  if (!response.ok) {
-    throw new Error(`GET ${url} answered ${response.status} ${response.statusText}`)
+async function open(url: string, options: FetchOptions): Promise<Response> {
+  const { headers = {}, fetchImpl = fetch } = options
+  const home = new URL(url).origin
+  let target = url
+  let sent = headers
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const response = await fetchImpl(target, { headers: sent, redirect: "manual" })
+    if (!REDIRECTS.has(response.status)) {
+      if (!response.ok) {
+        throw new Error(`GET ${safeUrl(target)} answered ${response.status} ${response.statusText}`)
+      }
+      return response
+    }
+
+    const location = response.headers.get("location")
+    if (!location) {
+      throw new Error(`GET ${safeUrl(target)} answered ${response.status} with no location`)
+    }
+    target = checkRedirectTarget(new URL(location, target).toString())
+    // a signed storage url needs no token, and sending one there would hand it to another host
+    sent = new URL(target).origin === home ? headers : {}
   }
-  return response
+
+  throw new Error(`GET ${safeUrl(url)} took more than ${MAX_REDIRECTS} redirects`)
 }
 
 /**
@@ -57,16 +82,16 @@ export async function fetchDigest(
 
   const declared = Number(response.headers.get("content-length") ?? 0)
   if (declared > maxBytes) {
-    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${maxBytes} byte cap`)
+    throw new Error(`GET ${safeUrl(url)} declares ${declared} bytes, which is past the ${maxBytes} byte cap`)
   }
-  if (!response.body) throw new Error(`GET ${url} answered with no body`)
+  if (!response.body) throw new Error(`GET ${safeUrl(url)} answered with no body`)
 
   const hash = createHash("sha256")
   let bytes = 0
   for await (const chunk of Readable.fromWeb(response.body)) {
     bytes += chunk.length
     if (bytes > maxBytes) {
-      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap`)
+      throw new Error(`GET ${safeUrl(url)} ran past the ${maxBytes} byte cap`)
     }
     hash.update(chunk)
   }
@@ -84,14 +109,14 @@ export async function fetchText(
   { maxBytes = MAX_CHECKSUM_BYTES, ...options }: FetchOptions = {},
 ): Promise<string> {
   const response = await open(url, options)
-  if (!response.body) throw new Error(`GET ${url} answered with no body`)
+  if (!response.body) throw new Error(`GET ${safeUrl(url)} answered with no body`)
 
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of Readable.fromWeb(response.body)) {
     bytes += chunk.length
     if (bytes > maxBytes) {
-      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap, so it is not a checksums file`)
+      throw new Error(`GET ${safeUrl(url)} ran past the ${maxBytes} byte cap, so it is not a checksums file`)
     }
     chunks.push(Buffer.from(chunk as Uint8Array))
   }
