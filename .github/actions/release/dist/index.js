@@ -808,13 +808,19 @@ var GitHubTap = class {
     }
   }
   /**
-   * Reads the status checks branch protection requires on a branch.
-   * A branch with no protection is an error, because native auto-merge would then settle a
-   * pull request without waiting for anything.
+   * Reads the status checks branch protection requires on a branch, once the repository itself
+   * allows auto-merge. Both are errors when missing, because a pull request opened first would
+   * only fail at the mutation, after the branch and the pull request already exist.
    * @param branch the branch to read
    * @returns the required check contexts
    */
   async requiredChecks(branch) {
+    const repository = await this.call("GET", "");
+    if (repository?.allow_auto_merge !== true) {
+      throw new Error(
+        `${this.repository} does not allow auto-merge, and GitHub would refuse to settle a pull request there. Turn it on under Settings, General, Pull requests, or run with auto-merge: false`
+      );
+    }
     const document = await this.call("GET", `/branches/${encodeRef(branch)}/protection`);
     if (!document) {
       throw new Error(

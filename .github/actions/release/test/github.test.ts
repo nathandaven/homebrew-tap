@@ -343,6 +343,7 @@ test("findPullRequest carries the number the api answers with", async (t) => {
 
 test("requiredChecks reads the contexts branch protection names", async (t) => {
   const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main", allow_auto_merge: true }) }),
     "GET /repos/nathandaven/homebrew-tap/branches/main/protection": () => ({
       body: JSON.stringify({
         required_status_checks: {
@@ -359,14 +360,37 @@ test("requiredChecks reads the contexts branch protection names", async (t) => {
 })
 
 test("requiredChecks refuses a branch nobody protects", async (t) => {
-  const api = await startApi({})
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main", allow_auto_merge: true }) }),
+  })
   t.after(() => api.service.close())
 
   await assert.rejects(api.tap.requiredChecks("main"), /protects no main branch/)
 })
 
+test("requiredChecks refuses a repository that does not allow auto-merge", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main", allow_auto_merge: false }) }),
+  })
+  t.after(() => api.service.close())
+
+  await assert.rejects(api.tap.requiredChecks("main"), /does not allow auto-merge.*Settings, General, Pull requests/)
+  // the protection read never starts, so a disabled setting fails before a pull request exists
+  assert.equal(api.service.requests.some((request) => request.path.endsWith("/protection")), false)
+})
+
+test("requiredChecks refuses a repository document with no auto-merge field", async (t) => {
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main" }) }),
+  })
+  t.after(() => api.service.close())
+
+  await assert.rejects(api.tap.requiredChecks("main"), /does not allow auto-merge/)
+})
+
 test("requiredChecks answers with nothing when protection names no check", async (t) => {
   const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main", allow_auto_merge: true }) }),
     "GET /repos/nathandaven/homebrew-tap/branches/main/protection": () => ({
       body: JSON.stringify({ required_status_checks: { strict: false, contexts: [] } }),
     }),

@@ -34,7 +34,7 @@ The action knows nothing about how the release was built. It reads what a projec
 
 `tap-token` needs Contents: read and write and Pull requests: read and write on this tap. It also needs Administration: read, which the branch protection lookup uses, and Contents and Pull requests alone leave that call at 403. A classic token takes `repo`.
 
-The protection lookup is what keeps auto-merge behind CI. `main` must require the `action` and `formula` checks. A run stops before it opens a pull request when either is missing. A repeated run reads the current auto-merge state first, so an enabled pull request is left alone.
+Two settings decide the mutation, and a run reads both first. Settings, General, Pull requests must allow auto-merge. `main` must require exactly the `action` and `formula` checks. A run stops with a message naming what is missing, before the pull request exists. A repeated run reads the current auto-merge state first, so an enabled pull request is left alone.
 
 `release-token` only reads. On GitHub, pass the workflow's own `GITHUB_TOKEN` with `permissions: contents: read`, and pass nothing at all for a public repository. On Forgejo, make a token with `read:repository` on the release repository and keep it in that project's secrets.
 
@@ -63,8 +63,6 @@ jobs:
           tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           release-token: ${{ secrets.GITHUB_TOKEN }}
 ```
-
-That call leaves auto-merge on. Add `auto-merge: false` under `with:` for the review step.
 
 ## Importing it from Forgejo
 

@@ -18,6 +18,7 @@ interface RefDocument {
 /** The repository document, read for its default branch */
 interface RepositoryDocument {
   default_branch?: string
+  allow_auto_merge?: boolean
 }
 
 /** The branch protection document, read for the checks it requires */
@@ -373,13 +374,20 @@ export class GitHubTap implements WritableTap {
   }
 
   /**
-   * Reads the status checks branch protection requires on a branch.
-   * A branch with no protection is an error, because native auto-merge would then settle a
-   * pull request without waiting for anything.
+   * Reads the status checks branch protection requires on a branch, once the repository itself
+   * allows auto-merge. Both are errors when missing, because a pull request opened first would
+   * only fail at the mutation, after the branch and the pull request already exist.
    * @param branch the branch to read
    * @returns the required check contexts
    */
   async requiredChecks(branch: string): Promise<string[]> {
+    const repository = await this.call<RepositoryDocument>("GET", "")
+    if (repository?.allow_auto_merge !== true) {
+      throw new Error(
+        `${this.repository} does not allow auto-merge, and GitHub would refuse to settle a pull request there. Turn it on under Settings, General, Pull requests, or run with auto-merge: false`,
+      )
+    }
+
     const document = await this.call<ProtectionDocument>("GET", `/branches/${encodeRef(branch)}/protection`)
     if (!document) {
       throw new Error(
