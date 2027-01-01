@@ -1,0 +1,29 @@
+{
+  "package": "freakbob",
+  "kind": "formula",
+  "description": "Terminal agent in Go, with its behaviour written in Lua",
+  "homepage": "https://git.daven.cc/nathan/freakbob",
+  "license": "MIT",
+  "bin": "freakbob",
+  "target": {
+    "path": "Formula/freakbob.rb",
+    "template": "packages/freakbob.rb.template",
+    "class": "Freakbob"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "freakbob",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "freakbob_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "freakbob_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "freakbob_{version}_linux_arm64.tar.gz",
+      "linux_intel": "freakbob_{version}_linux_amd64.tar.gz"
+    }
+  }
+}

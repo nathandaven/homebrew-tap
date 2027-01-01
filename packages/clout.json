@@ -1,0 +1,29 @@
+{
+  "package": "clout",
+  "kind": "formula",
+  "description": "Count the commits and stats your forges report for your profile",
+  "homepage": "https://git.daven.cc/nathan/clout",
+  "license": "MIT",
+  "bin": "clout",
+  "target": {
+    "path": "Formula/clout.rb",
+    "template": "packages/clout.rb.template",
+    "class": "Clout"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "clout",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "clout_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "clout_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "clout_{version}_linux_arm64.tar.gz",
+      "linux_intel": "clout_{version}_linux_amd64.tar.gz"
+    }
+  }
+}

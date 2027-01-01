@@ -1,0 +1,29 @@
+{
+  "package": "tinter",
+  "kind": "formula",
+  "description": "Theme manager and generator for tinted themes",
+  "homepage": "https://git.daven.cc/nathan/tinter",
+  "license": "MIT",
+  "bin": "tinter",
+  "target": {
+    "path": "Formula/tinter.rb",
+    "template": "packages/tinter.rb.template",
+    "class": "Tinter"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "tinter",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "tinter_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "tinter_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "tinter_{version}_linux_arm64.tar.gz",
+      "linux_intel": "tinter_{version}_linux_amd64.tar.gz"
+    }
+  }
+}

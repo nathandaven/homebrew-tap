@@ -547,6 +547,46 @@ test("a formula with no bin stops the run, because it would install nothing", as
   await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /is a formula and carries no bin/)
 })
 
+test("a bin list installs every binary it names", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const declared = manifest(service.url)
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...declared, bin: ["widget", "widgetd"] }),
+      "packages/widget.rb.template": TEMPLATE.replace('bin.install "{{bin}}"', "bin.install {{bins}}"),
+    },
+  })
+
+  const prepared = await prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+  assert.match(prepared.rendered, /^    bin\.install "widget", "widgetd"$/m)
+})
+
+test("a bin list with a name ruby cannot take stops the run", async () => {
+  const declared = manifest("https://example.test")
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...declared, bin: ["widget", "widget d"] }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+
+  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /names the binary widget d, and a binary name/)
+})
+
+test("an empty bin list stops the run, because the formula would install nothing", async () => {
+  const declared = manifest("https://example.test")
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...declared, bin: [] }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+
+  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /names an empty bin list/)
+})
+
 test("a cask needs no bin, so a manifest without one releases fine", async () => {
   const declared = manifest("https://example.test")
   const { bin: _bin, ...cask } = declared
