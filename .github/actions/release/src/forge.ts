@@ -7,7 +7,6 @@ export interface ForgeReleaseSource {
   host: string
   owner: string
   repo: string
-  private?: boolean
   "token-env"?: string
 }
 

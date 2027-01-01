@@ -1,4 +1,4 @@
-import { fetchBytes, fetchText, parseChecksums, sha256 } from "./download.ts"
+import { fetchDigest, fetchText, parseChecksums } from "./download.ts"
 import { fetchRelease, forgeHeaders } from "./forge.ts"
 import type { ForgeRelease, ForgeReleaseSource } from "./forge.ts"
 import { render } from "./template.ts"
@@ -8,8 +8,11 @@ import { compareVersions, formulaVersion, parseTag } from "./version.ts"
 /** The two things the tap holds, which decide where a template renders to */
 const KINDS = new Set(["formula", "cask"])
 
-/** The manifest keys a package must carry before the action can work with it */
-const REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "bin", "target", "release", "assets"]
+/** The manifest keys every package must carry, whatever kind it is */
+const REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "target", "release", "assets"]
+
+/** The longest description Homebrew takes, which its own audit enforces */
+const MAX_DESCRIPTION_LENGTH = 80
 
 /** Where a package renders to, and what renders it */
 export interface PackageTarget {
@@ -25,7 +28,7 @@ export interface PackageManifest {
   description: string
   homepage: string
   license: string
-  bin: string
+  bin?: string
   target: PackageTarget
   release: ForgeReleaseSource
   assets: { checksums: string; platforms: Record<string, string> }
@@ -113,6 +116,18 @@ function checkManifest(manifest: Partial<PackageManifest>, packageName: string, 
   if (!KINDS.has(String(manifest.kind))) {
     throw new Error(`${path} asks for the kind ${manifest.kind}, and the tap holds formula or cask`)
   }
+  // only a formula installs a binary, so a cask carries no bin and must not be asked for one
+  if (manifest.kind === "formula" && manifest.bin === undefined) {
+    throw new Error(`${path} is a formula and carries no bin`)
+  }
+
+  const description = String(manifest.description)
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new Error(`${path} has a ${description.length} character description, and brew audit takes ${MAX_DESCRIPTION_LENGTH}`)
+  }
+  if (!/^[A-Z]/.test(description)) {
+    throw new Error(`${path} has a description that does not start with a capital, and brew audit asks for one`)
+  }
   return manifest as PackageManifest
 }
 
@@ -183,7 +198,8 @@ export async function verifyAssets(
     const expected = declared.get(name)
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`)
 
-    const digest = sha256(await fetchBytes(asset.url, { headers, fetchImpl }))
+    // streamed, because a cask holds a whole app bundle
+    const { sha256: digest } = await fetchDigest(asset.url, { headers, fetchImpl })
     if (digest !== expected) {
       throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`)
     }
@@ -219,7 +235,8 @@ export function templateValues(
     description: manifest.description,
     homepage: manifest.homepage,
     license: manifest.license,
-    bin: manifest.bin,
+    bin: manifest.bin ?? "",
+    "token-env": manifest.release["token-env"] ?? "",
     url: {},
     sha256: {},
     asset: {},
@@ -282,7 +299,7 @@ export function pullRequestBody(
   for (const [key, asset] of Object.entries(platforms)) {
     lines.push(`- ${key}: ${asset.name} sha256 ${asset.sha256}`)
   }
-  lines.push("", "Merging this publishes the formula. The action never merges it.")
+  lines.push("", `Merging this publishes the ${manifest.kind}. The action never merges it.`)
   return lines.join("\n")
 }
 

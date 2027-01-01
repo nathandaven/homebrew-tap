@@ -4,9 +4,13 @@ class {{class}} < Formula
   version "{{version}}"
   license "{{license}}"
 
+  # the forgejo release is private, so the download only answers when a token rides along
+  token = ENV["{{token-env}}"].to_s
+  headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
+
   on_macos do
     on_arm do
-      url "{{url.macos_arm64}}"
+      url "{{url.macos_arm64}}", headers: headers
       sha256 "{{sha256.macos_arm64}}"
     end
 

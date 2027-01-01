@@ -239,7 +239,6 @@ export function manifest(host: string): PackageManifest {
       host,
       owner: "nathan",
       repo: "widget",
-      private: true,
       "token-env": "HOMEBREW_FORGEJO_TOKEN",
     },
     assets: {

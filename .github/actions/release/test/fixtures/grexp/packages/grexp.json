@@ -15,7 +15,7 @@
     "host": "https://forge.invalid",
     "owner": "nathan",
     "repo": "grexp",
-    "private": false
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
   },
   "assets": {
     "checksums": "grexp.sha256",

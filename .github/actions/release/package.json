@@ -19,9 +19,9 @@
     "check": "pnpm typecheck && pnpm build && pnpm test && pnpm check:dist"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
+    "@types/node": "^24.0.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

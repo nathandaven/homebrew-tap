@@ -54,6 +54,8 @@ test("a rust release renders through the formula template with no go naming", as
   assert.match(prepared.rendered, /^class Grexp < Formula$/m)
   assert.match(prepared.rendered, /^  version "0\.1\.7"$/m)
   assert.match(prepared.rendered, /^    bin\.install "grexp"$/m)
+  // the manifest names the variable, so the template never spells it twice
+  assert.match(prepared.rendered, /ENV\["HOMEBREW_FORGEJO_TOKEN"\]/)
   assert.match(prepared.rendered, /generate_completions_from_executable/)
 })
 
@@ -95,6 +97,8 @@ test("a cask renders into Casks with its uninstall and zap blocks", async (t) =>
   assert.match(written.content, /^  uninstall quit: "cc\.daven\.grexp",$/m)
   assert.match(written.content, /^            delete: "\/Library\/Application Support\/Grexp"$/m)
   assert.match(written.content, /^  zap trash: \[$/m)
+  // a cask carries no bin, and the manifest says so by leaving it out
+  assert.equal(written.content.includes("bin"), false)
   assert.match(written.content, /grexp_0\.1\.7_universal\.dmg/)
 })
 

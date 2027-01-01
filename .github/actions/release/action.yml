@@ -14,8 +14,9 @@ inputs:
     description: Token that can write to the tap repository and open pull requests
     required: true
   release-token:
-    description: Token that can read the release and its assets on the forge
-    required: true
+    description: Token that can read the release and its assets on the forge. Leave it empty for a public release
+    required: false
+    default: ""
   tap-repository:
     description: Tap repository as owner/name
     required: false

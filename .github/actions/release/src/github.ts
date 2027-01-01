@@ -18,6 +18,16 @@ interface RepositoryDocument {
   default_branch?: string
 }
 
+/**
+ * Builds the ref path for a branch, keeping the slashes that a ref name carries.
+ * @param branch the branch name
+ * @returns the api path below the repository
+ */
+function refPath(branch: string): string {
+  const encoded = branch.split("/").map((segment) => encodeURIComponent(segment)).join("/")
+  return `/git/ref/heads/${encoded}`
+}
+
 /** What a tap client needs to reach a repository */
 export interface GitHubTapOptions {
   repository: string
@@ -122,15 +132,19 @@ export class GitHubTap implements WritableTap {
    * @returns resolves once the branch exists
    */
   async ensureBranch(branch: string): Promise<void> {
-    const found = await this.call<RefDocument>("GET", `/git/ref/heads/${encodeURIComponent(branch)}`)
-    if (found) return
-
     const base = await this.defaultBranch()
-    const head = await this.call<RefDocument>("GET", `/git/ref/heads/${encodeURIComponent(base)}`)
-    if (!head?.object?.sha) {
-      throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`)
+    const head = await this.call<RefDocument>("GET", `${refPath(base)}`)
+    const baseSha = head?.object?.sha
+    if (!baseSha) throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`)
+
+    const existing = await this.call<RefDocument>("GET", `${refPath(branch)}`)
+    if (existing) {
+      // a branch left over from an earlier run, or from a merged release, must start over
+      // at the base head, or the new commit lands on top of whatever it was holding
+      await this.call("PATCH", `${refPath(branch)}`, { sha: baseSha, force: true })
+      return
     }
-    await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: head.object.sha })
+    await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: baseSha })
   }
 
   /**

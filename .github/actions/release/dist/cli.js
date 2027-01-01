@@ -86,27 +86,47 @@ function createLogger({
 
 // src/download.ts
 import { createHash } from "node:crypto";
-var MAX_ASSET_BYTES = 512 * 1024 * 1024;
-function sha256(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-async function fetchBytes(url, { headers = {}, fetchImpl = fetch } = {}) {
+import { Readable } from "node:stream";
+var MAX_ASSET_BYTES = 8 * 1024 * 1024 * 1024;
+var MAX_CHECKSUM_BYTES = 4 * 1024 * 1024;
+async function open(url, { headers = {}, fetchImpl = fetch }) {
   const response = await fetchImpl(url, { headers, redirect: "follow" });
   if (!response.ok) {
     throw new Error(`GET ${url} answered ${response.status} ${response.statusText}`);
   }
-  const declared = Number(response.headers.get("content-length") ?? 0);
-  if (declared > MAX_ASSET_BYTES) {
-    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${MAX_ASSET_BYTES} byte cap`);
-  }
-  const body = Buffer.from(await response.arrayBuffer());
-  if (body.length > MAX_ASSET_BYTES) {
-    throw new Error(`GET ${url} returned ${body.length} bytes, which is past the ${MAX_ASSET_BYTES} byte cap`);
-  }
-  return body;
+  return response;
 }
-async function fetchText(url, options) {
-  return (await fetchBytes(url, options)).toString("utf8");
+async function fetchDigest(url, { maxBytes = MAX_ASSET_BYTES, ...options } = {}) {
+  const response = await open(url, options);
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${maxBytes} byte cap`);
+  }
+  if (!response.body) throw new Error(`GET ${url} answered with no body`);
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of Readable.fromWeb(response.body)) {
+    bytes += chunk.length;
+    if (bytes > maxBytes) {
+      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap`);
+    }
+    hash.update(chunk);
+  }
+  return { sha256: hash.digest("hex"), bytes };
+}
+async function fetchText(url, { maxBytes = MAX_CHECKSUM_BYTES, ...options } = {}) {
+  const response = await open(url, options);
+  if (!response.body) throw new Error(`GET ${url} answered with no body`);
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of Readable.fromWeb(response.body)) {
+    bytes += chunk.length;
+    if (bytes > maxBytes) {
+      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap, so it is not a checksums file`);
+    }
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 function parseChecksums(text) {
   const digests = /* @__PURE__ */ new Map();
@@ -165,7 +185,7 @@ function lookup(data, path) {
   }, data);
 }
 function render(source, data) {
-  return source.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, path) => {
+  return source.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_match, path) => {
     const value = lookup(data, path);
     if (value === void 0 || value === null) {
       throw new Error(`the template wants ${path} and the values have no such path`);
@@ -221,13 +241,24 @@ function formulaVersion(source) {
 
 // src/release.ts
 var KINDS = /* @__PURE__ */ new Set(["formula", "cask"]);
-var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "bin", "target", "release", "assets"];
+var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "target", "release", "assets"];
+var MAX_DESCRIPTION_LENGTH = 80;
 function checkManifest(manifest, packageName, path) {
   const missing = REQUIRED_KEYS.filter((key) => manifest[key] === void 0);
   if (missing.length > 0) throw new Error(`${path} is missing ${missing.join(", ")}`);
   if (manifest.package !== packageName) throw new Error(`${path} declares the package ${manifest.package}`);
   if (!KINDS.has(String(manifest.kind))) {
     throw new Error(`${path} asks for the kind ${manifest.kind}, and the tap holds formula or cask`);
+  }
+  if (manifest.kind === "formula" && manifest.bin === void 0) {
+    throw new Error(`${path} is a formula and carries no bin`);
+  }
+  const description = String(manifest.description);
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new Error(`${path} has a ${description.length} character description, and brew audit takes ${MAX_DESCRIPTION_LENGTH}`);
+  }
+  if (!/^[A-Z]/.test(description)) {
+    throw new Error(`${path} has a description that does not start with a capital, and brew audit asks for one`);
   }
   return manifest;
 }
@@ -260,7 +291,7 @@ async function verifyAssets(manifest, version, release, { headers, fetchImpl = f
     if (!asset) throw new Error(`release ${release.tag} carries no ${name}`);
     const expected = declared.get(name);
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`);
-    const digest = sha256(await fetchBytes(asset.url, { headers, fetchImpl }));
+    const { sha256: digest } = await fetchDigest(asset.url, { headers, fetchImpl });
     if (digest !== expected) {
       throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
     }
@@ -281,7 +312,8 @@ function templateValues(manifest, version, tag, platforms) {
     description: manifest.description,
     homepage: manifest.homepage,
     license: manifest.license,
-    bin: manifest.bin,
+    bin: manifest.bin ?? "",
+    "token-env": manifest.release["token-env"] ?? "",
     url: {},
     sha256: {},
     asset: {}

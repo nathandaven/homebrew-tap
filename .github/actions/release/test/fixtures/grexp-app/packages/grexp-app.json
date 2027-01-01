@@ -4,7 +4,6 @@
   "description": "Grep shaped search with a window",
   "homepage": "https://git.daven.cc/nathan/grexp",
   "license": "Apache-2.0",
-  "bin": "grexp",
   "target": {
     "path": "Casks/grexp-app.rb",
     "template": "packages/grexp-app.rb.template"
@@ -13,8 +12,7 @@
     "forge": "forgejo",
     "host": "https://forge.invalid",
     "owner": "nathan",
-    "repo": "grexp",
-    "private": false
+    "repo": "grexp"
   },
   "assets": {
     "checksums": "grexp.sha256",

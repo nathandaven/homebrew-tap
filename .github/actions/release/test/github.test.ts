@@ -103,15 +103,44 @@ test("writeFile leaves the sha out on a path that is not there yet", async (t) =
   assert.equal("sha" in (writes[0] ?? {}), false)
 })
 
-test("ensureBranch leaves an existing branch alone", async (t) => {
+test("ensureBranch keeps the slashes a branch name carries", async (t) => {
+  const paths: string[] = []
   const api = await startApi({
-    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release%2Fwidget-0.1.7": () => ({
-      body: JSON.stringify({ object: { sha: "abc" } }),
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main" }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/main": () => ({ body: JSON.stringify({ object: { sha: "basesha" } }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": (request) => {
+      paths.push(request.path)
+      return { body: JSON.stringify({ object: { sha: "oldsha" } }) }
+    },
+    "PATCH /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": () => ({
+      body: JSON.stringify({ object: { sha: "basesha" } }),
     }),
   })
   t.after(() => api.service.close())
 
   await api.tap.ensureBranch("release/widget-0.1.7")
+  assert.deepEqual(paths, ["/repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7"])
+})
+
+test("ensureBranch resets an existing branch to the default branch head", async (t) => {
+  const patches: Record<string, unknown>[] = []
+  const api = await startApi({
+    "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "main" }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/main": () => ({ body: JSON.stringify({ object: { sha: "basesha" } }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": () => ({
+      body: JSON.stringify({ object: { sha: "leftover" } }),
+    }),
+    "PATCH /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": (request) => {
+      patches.push(JSON.parse(request.body) as Record<string, unknown>)
+      return { body: JSON.stringify({ object: { sha: "basesha" } }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  await api.tap.ensureBranch("release/widget-0.1.7")
+
+  // the commit that follows must not sit on top of whatever the branch was holding
+  assert.deepEqual(patches, [{ sha: "basesha", force: true }])
   assert.equal(api.service.requests.some((request) => request.method === "POST"), false)
 })
 
@@ -120,6 +149,7 @@ test("ensureBranch cuts a new branch off the default branch", async (t) => {
   const api = await startApi({
     "GET /repos/nathandaven/homebrew-tap": () => ({ body: JSON.stringify({ default_branch: "trunk" }) }),
     "GET /repos/nathandaven/homebrew-tap/git/ref/heads/trunk": () => ({ body: JSON.stringify({ object: { sha: "headsha" } }) }),
+    "GET /repos/nathandaven/homebrew-tap/git/ref/heads/release/widget-0.1.7": () => ({ status: 404, body: "no" }),
     "POST /repos/nathandaven/homebrew-tap/git/refs": (request) => {
       posts.push(JSON.parse(request.body) as Record<string, unknown>)
       return { body: JSON.stringify({ ref: "refs/heads/new" }) }

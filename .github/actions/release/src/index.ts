@@ -1,22 +1,13 @@
 import { appendFileSync } from "node:fs"
 
 import { GitHubTap } from "./github.ts"
+import { readInput } from "./inputs.ts"
 import { createLogger } from "./log.ts"
 import { runRelease } from "./release.ts"
 import type { ReleaseResult } from "./release.ts"
 
 /** The repository a run writes to when the caller names none */
 const DEFAULT_TAP_REPOSITORY = "nathandaven/homebrew-tap"
-
-/**
- * Reads an action input.
- * @param name the input name as action.yml spells it
- * @returns the trimmed value, or undefined when it is empty
- */
-function input(name: string): string | undefined {
-  const value = process.env[`INPUT_${name.toUpperCase().replaceAll("-", "_")}`]
-  return value && value.trim() !== "" ? value.trim() : undefined
-}
 
 /**
  * Fails the step the way the runner shows a red line.
@@ -48,11 +39,12 @@ function setOutputs(outputs: Record<string, string>): void {
  * @returns nothing
  */
 async function main(): Promise<void> {
-  const packageName = input("package")
-  const tapToken = input("tap-token")
-  const releaseToken = input("release-token")
-  const tapRepository = input("tap-repository") ?? DEFAULT_TAP_REPOSITORY
-  const tag = input("tag") ?? process.env.GITHUB_REF_NAME
+  const packageName = readInput("package")
+  const tapToken = readInput("tap-token")
+  const tapRepository = readInput("tap-repository") ?? DEFAULT_TAP_REPOSITORY
+  const tag = readInput("tag") ?? process.env.GITHUB_REF_NAME
+  // empty is right for a public release, so this one never fails the run
+  const releaseToken = readInput("release-token") ?? ""
 
   const log = createLogger({ secrets: [tapToken, releaseToken], write: (line) => process.stdout.write(`${line}\n`) })
 
@@ -64,7 +56,7 @@ async function main(): Promise<void> {
     packageName,
     tag,
     tap: new GitHubTap({ repository: tapRepository, token: tapToken }),
-    releaseToken: releaseToken ?? "",
+    releaseToken,
     log,
   })
 

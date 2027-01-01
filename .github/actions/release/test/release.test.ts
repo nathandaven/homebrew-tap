@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { createLogger } from "../src/log.ts"
-import { assetName, prepareRelease, releaseBranch, runRelease } from "../src/release.ts"
+import { assetName, prepareRelease, pullRequestBody, releaseBranch, runRelease } from "../src/release.ts"
 import {
   MemoryTap,
   RELEASE_TOKEN,
@@ -284,8 +284,77 @@ test("a manifest that names an unknown kind stops the run", async () => {
   await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /asks for the kind app/)
 })
 
+test("a description brew audit would reject stops the run", async () => {
+  const declared = manifest("https://example.test")
+
+  const lowercased = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...declared, description: "a widget for the test suite" }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+  await assert.rejects(
+    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap: lowercased }),
+    /description that does not start with a capital/,
+  )
+
+  const tooLong = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...declared, description: `A${" widget".repeat(20)}` }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+  await assert.rejects(
+    prepareRelease({ packageName: "widget", tag: "v0.1.7", tap: tooLong }),
+    /character description, and brew audit takes 80/,
+  )
+})
+
+test("a formula with no bin stops the run, because it would install nothing", async () => {
+  const { bin: _bin, ...declared } = manifest("https://example.test")
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify(declared),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+
+  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /is a formula and carries no bin/)
+})
+
+test("a cask needs no bin, so a manifest without one releases fine", async () => {
+  const declared = manifest("https://example.test")
+  const { bin: _bin, ...cask } = declared
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({ ...cask, kind: "cask" }),
+      "packages/widget.rb.template": TEMPLATE,
+    },
+  })
+
+  // a tag that is not a version stops before the release lookup, so this only proves validation
+  const prepared = await prepareRelease({ packageName: "widget", tag: "main", tap })
+  assert.equal(prepared.skipped, true)
+  assert.equal(prepared.manifest.kind, "cask")
+})
+
+test("the pull request body names the kind it publishes", () => {
+  const platforms = {
+    macos_arm64: { name: "widget.dmg", url: "https://example.test/widget.dmg", sha256: "a".repeat(64) },
+  }
+  const declared = manifest("https://example.test")
+
+  const caskBody = pullRequestBody({ ...declared, kind: "cask" }, "0.1.7", "v0.1.7", platforms)
+  assert.match(caskBody, /publishes the cask/)
+  assert.equal(caskBody.includes("publishes the formula"), false)
+
+  const formulaBody = pullRequestBody(declared, "0.1.7", "v0.1.7", platforms)
+  assert.match(formulaBody, /publishes the formula/)
+  assert.match(formulaBody, /Bumps the `widget` formula to 0\.1\.7/)
+})
+
 test("a manifest missing a key stops the run", async () => {
-  const { bin: _bin, ...incomplete } = manifest("https://example.test")
+  const { homepage: _homepage, ...incomplete } = manifest("https://example.test")
   const tap = new MemoryTap({
     files: {
       "packages/widget.json": JSON.stringify(incomplete),
@@ -293,7 +362,7 @@ test("a manifest missing a key stops the run", async () => {
     },
   })
 
-  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /packages\/widget\.json is missing bin/)
+  await assert.rejects(prepareRelease({ packageName: "widget", tag: "v0.1.7", tap }), /packages\/widget\.json is missing homepage/)
 })
 
 test("a package with no manifest stops the run", async () => {

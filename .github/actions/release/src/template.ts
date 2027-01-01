@@ -34,7 +34,7 @@ function lookup(data: TemplateValues, path: string): TemplateValue {
  * @returns the rendered text
  */
 export function render(source: string, data: TemplateValues): string {
-  return source.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match: string, path: string) => {
+  return source.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_match: string, path: string) => {
     const value = lookup(data, path)
     if (value === undefined || value === null) {
       throw new Error(`the template wants ${path} and the values have no such path`)

@@ -2,6 +2,10 @@
 import { appendFileSync } from "node:fs";
 
 // src/github.ts
+function refPath(branch) {
+  const encoded = branch.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+  return `/git/ref/heads/${encoded}`;
+}
 var GitHubTap = class {
   repository;
   token;
@@ -87,14 +91,16 @@ var GitHubTap = class {
    * @returns resolves once the branch exists
    */
   async ensureBranch(branch) {
-    const found = await this.call("GET", `/git/ref/heads/${encodeURIComponent(branch)}`);
-    if (found) return;
     const base = await this.defaultBranch();
-    const head = await this.call("GET", `/git/ref/heads/${encodeURIComponent(base)}`);
-    if (!head?.object?.sha) {
-      throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`);
+    const head = await this.call("GET", `${refPath(base)}`);
+    const baseSha = head?.object?.sha;
+    if (!baseSha) throw new Error(`${this.repository} has no ${base} branch to cut ${branch} from`);
+    const existing = await this.call("GET", `${refPath(branch)}`);
+    if (existing) {
+      await this.call("PATCH", `${refPath(branch)}`, { sha: baseSha, force: true });
+      return;
     }
-    await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: head.object.sha });
+    await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: baseSha });
   }
   /**
    * Looks for the open pull request whose head is a given branch.
@@ -115,12 +121,19 @@ var GitHubTap = class {
    * @param input the title, body, head branch and base branch of the pull request
    * @returns the pull request that now exists
    */
-  async openPullRequest(input2) {
-    const document = await this.call("POST", "/pulls", input2);
-    if (!document?.html_url) throw new Error(`the pull request for ${input2.head} came back without a url`);
+  async openPullRequest(input) {
+    const document = await this.call("POST", "/pulls", input);
+    if (!document?.html_url) throw new Error(`the pull request for ${input.head} came back without a url`);
     return { url: document.html_url };
   }
 };
+
+// src/inputs.ts
+var PREFIX = "INPUT_";
+function readInput(name, env = process.env) {
+  const value = env[`${PREFIX}${name.replaceAll(" ", "_").toUpperCase()}`];
+  return value && value.trim() !== "" ? value.trim() : void 0;
+}
 
 // src/log.ts
 var MIN_SECRET_LENGTH = 6;
@@ -137,27 +150,47 @@ function createLogger({
 
 // src/download.ts
 import { createHash } from "node:crypto";
-var MAX_ASSET_BYTES = 512 * 1024 * 1024;
-function sha256(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-async function fetchBytes(url, { headers = {}, fetchImpl = fetch } = {}) {
+import { Readable } from "node:stream";
+var MAX_ASSET_BYTES = 8 * 1024 * 1024 * 1024;
+var MAX_CHECKSUM_BYTES = 4 * 1024 * 1024;
+async function open(url, { headers = {}, fetchImpl = fetch }) {
   const response = await fetchImpl(url, { headers, redirect: "follow" });
   if (!response.ok) {
     throw new Error(`GET ${url} answered ${response.status} ${response.statusText}`);
   }
-  const declared = Number(response.headers.get("content-length") ?? 0);
-  if (declared > MAX_ASSET_BYTES) {
-    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${MAX_ASSET_BYTES} byte cap`);
-  }
-  const body = Buffer.from(await response.arrayBuffer());
-  if (body.length > MAX_ASSET_BYTES) {
-    throw new Error(`GET ${url} returned ${body.length} bytes, which is past the ${MAX_ASSET_BYTES} byte cap`);
-  }
-  return body;
+  return response;
 }
-async function fetchText(url, options) {
-  return (await fetchBytes(url, options)).toString("utf8");
+async function fetchDigest(url, { maxBytes = MAX_ASSET_BYTES, ...options } = {}) {
+  const response = await open(url, options);
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    throw new Error(`GET ${url} declares ${declared} bytes, which is past the ${maxBytes} byte cap`);
+  }
+  if (!response.body) throw new Error(`GET ${url} answered with no body`);
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of Readable.fromWeb(response.body)) {
+    bytes += chunk.length;
+    if (bytes > maxBytes) {
+      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap`);
+    }
+    hash.update(chunk);
+  }
+  return { sha256: hash.digest("hex"), bytes };
+}
+async function fetchText(url, { maxBytes = MAX_CHECKSUM_BYTES, ...options } = {}) {
+  const response = await open(url, options);
+  if (!response.body) throw new Error(`GET ${url} answered with no body`);
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of Readable.fromWeb(response.body)) {
+    bytes += chunk.length;
+    if (bytes > maxBytes) {
+      throw new Error(`GET ${url} ran past the ${maxBytes} byte cap, so it is not a checksums file`);
+    }
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 function parseChecksums(text) {
   const digests = /* @__PURE__ */ new Map();
@@ -216,7 +249,7 @@ function lookup(data, path) {
   }, data);
 }
 function render(source, data) {
-  return source.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, path) => {
+  return source.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_match, path) => {
     const value = lookup(data, path);
     if (value === void 0 || value === null) {
       throw new Error(`the template wants ${path} and the values have no such path`);
@@ -272,13 +305,24 @@ function formulaVersion(source) {
 
 // src/release.ts
 var KINDS = /* @__PURE__ */ new Set(["formula", "cask"]);
-var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "bin", "target", "release", "assets"];
+var REQUIRED_KEYS = ["package", "kind", "description", "homepage", "license", "target", "release", "assets"];
+var MAX_DESCRIPTION_LENGTH = 80;
 function checkManifest(manifest, packageName, path) {
   const missing = REQUIRED_KEYS.filter((key) => manifest[key] === void 0);
   if (missing.length > 0) throw new Error(`${path} is missing ${missing.join(", ")}`);
   if (manifest.package !== packageName) throw new Error(`${path} declares the package ${manifest.package}`);
   if (!KINDS.has(String(manifest.kind))) {
     throw new Error(`${path} asks for the kind ${manifest.kind}, and the tap holds formula or cask`);
+  }
+  if (manifest.kind === "formula" && manifest.bin === void 0) {
+    throw new Error(`${path} is a formula and carries no bin`);
+  }
+  const description = String(manifest.description);
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new Error(`${path} has a ${description.length} character description, and brew audit takes ${MAX_DESCRIPTION_LENGTH}`);
+  }
+  if (!/^[A-Z]/.test(description)) {
+    throw new Error(`${path} has a description that does not start with a capital, and brew audit asks for one`);
   }
   return manifest;
 }
@@ -311,7 +355,7 @@ async function verifyAssets(manifest, version, release, { headers, fetchImpl = f
     if (!asset) throw new Error(`release ${release.tag} carries no ${name}`);
     const expected = declared.get(name);
     if (!expected) throw new Error(`${checksumName} on ${release.tag} has no line for ${name}`);
-    const digest = sha256(await fetchBytes(asset.url, { headers, fetchImpl }));
+    const { sha256: digest } = await fetchDigest(asset.url, { headers, fetchImpl });
     if (digest !== expected) {
       throw new Error(`${name} hashes to ${digest} and ${checksumName} says ${expected}`);
     }
@@ -332,7 +376,8 @@ function templateValues(manifest, version, tag, platforms) {
     description: manifest.description,
     homepage: manifest.homepage,
     license: manifest.license,
-    bin: manifest.bin,
+    bin: manifest.bin ?? "",
+    "token-env": manifest.release["token-env"] ?? "",
     url: {},
     sha256: {},
     asset: {}
@@ -364,7 +409,7 @@ function pullRequestBody(manifest, version, tag, platforms) {
   for (const [key, asset] of Object.entries(platforms)) {
     lines.push(`- ${key}: ${asset.name} sha256 ${asset.sha256}`);
   }
-  lines.push("", "Merging this publishes the formula. The action never merges it.");
+  lines.push("", `Merging this publishes the ${manifest.kind}. The action never merges it.`);
   return lines.join("\n");
 }
 async function prepareRelease(options) {
@@ -430,8 +475,8 @@ async function runRelease(options) {
   const branch = releaseBranch(options.packageName, version);
   if (!changed) {
     log(`${targetPath} already carries ${version}, so nothing changed`);
-    const open = await tap.findPullRequest(branch);
-    return { version, changed: false, pullRequestUrl: open?.url ?? "" };
+    const open2 = await tap.findPullRequest(branch);
+    return { version, changed: false, pullRequestUrl: open2?.url ?? "" };
   }
   if (!publish) {
     log(`${targetPath} would change to ${version}`);
@@ -457,10 +502,6 @@ async function runRelease(options) {
 
 // src/index.ts
 var DEFAULT_TAP_REPOSITORY = "nathandaven/homebrew-tap";
-function input(name) {
-  const value = process.env[`INPUT_${name.toUpperCase().replaceAll("-", "_")}`];
-  return value && value.trim() !== "" ? value.trim() : void 0;
-}
 function fail(message) {
   process.stdout.write(`::error::${message.replaceAll("\n", "%0A")}
 `);
@@ -477,11 +518,11 @@ function setOutputs(outputs) {
   process.stdout.write(lines);
 }
 async function main() {
-  const packageName = input("package");
-  const tapToken = input("tap-token");
-  const releaseToken = input("release-token");
-  const tapRepository = input("tap-repository") ?? DEFAULT_TAP_REPOSITORY;
-  const tag = input("tag") ?? process.env.GITHUB_REF_NAME;
+  const packageName = readInput("package");
+  const tapToken = readInput("tap-token");
+  const tapRepository = readInput("tap-repository") ?? DEFAULT_TAP_REPOSITORY;
+  const tag = readInput("tag") ?? process.env.GITHUB_REF_NAME;
+  const releaseToken = readInput("release-token") ?? "";
   const log = createLogger({ secrets: [tapToken, releaseToken], write: (line) => process.stdout.write(`${line}
 `) });
   if (!packageName) throw new Error("the package input is required");
@@ -491,7 +532,7 @@ async function main() {
     packageName,
     tag,
     tap: new GitHubTap({ repository: tapRepository, token: tapToken }),
-    releaseToken: releaseToken ?? "",
+    releaseToken,
     log
   });
   setOutputs({
