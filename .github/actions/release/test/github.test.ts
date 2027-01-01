@@ -493,6 +493,32 @@ test("enableAutoMerge squashes a pull request github already calls clean", async
   ])
 })
 
+test("enableAutoMerge squashes on the clean status github really sends, prefix and all", async (t) => {
+  const puts: string[] = []
+  const api = await startApi({
+    "POST /graphql": (request) => {
+      const body = JSON.parse(request.body) as { query: string }
+      if (body.query.startsWith("mutation")) {
+        return { body: JSON.stringify({ errors: [{ message: "Pull request Pull request is in clean status" }] }) }
+      }
+      return { body: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_id", autoMergeRequest: null } } } }) }
+    },
+    "PUT /repos/nathandaven/homebrew-tap/pulls/7/merge": (request) => {
+      puts.push(request.path)
+      return { body: JSON.stringify({ merged: true, message: "Pull Request successfully merged" }) }
+    },
+  })
+  t.after(() => api.service.close())
+
+  const state = await api.tap.enableAutoMerge(
+    { url: "https://github.com/nathandaven/homebrew-tap/pull/7", number: 7 },
+    { headline: "bump widget to 0.1.7", body: "verified release assets and ci checks" },
+  )
+
+  assert.equal(state, "merged")
+  assert.deepEqual(puts, ["/repos/nathandaven/homebrew-tap/pulls/7/merge"])
+})
+
 test("enableAutoMerge never merges on any other graphql refusal", async (t) => {
   const api = await startApi({
     "POST /graphql": (request) => {

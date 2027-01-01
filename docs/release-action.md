@@ -13,7 +13,7 @@ The action knows nothing about how the release was built. It reads what a projec
 5. Renders the template into the path the manifest names, either `Formula/<package>.rb` or `Casks/<package>.rb`.
 6. Compares the result with the file already on the tap. No difference means nothing to do. An older version than the tap carries stops the run, so a package only moves forward.
 7. Commits to `release/<package>-<version>`, and opens a pull request, or updates the one already open on that branch. The action owns this branch and resets it to the default branch before each changed run. Put review changes in the manifest or template, not in direct commits to the release branch.
-8. Turns on native squash auto-merge unless `auto-merge: false` was passed. GitHub merges once the checks pass, and an already clean pull request is squashed through the merge endpoint instead.
+8. Turns on native squash auto-merge unless `auto-merge: false` was passed. GitHub merges once the checks pass.
 
 ## Inputs
 
@@ -36,7 +36,7 @@ The action knows nothing about how the release was built. It reads what a projec
 
 Two settings are read first. The repository must allow auto-merge under Settings, General, Pull requests, and `main` must require exactly the `action` and `formula` checks. Either one missing stops the run early. A repeated run leaves an enabled pull request alone.
 
-The fallback is narrow. Only `Pull request is in clean status` sends the run to `PUT /repos/<owner>/<repo>/pulls/<number>/merge` with `merge_method: squash` and the same headline and body, and branch protection still applies there. Any other refusal stays fatal. The log names `already`, `enabled` or `merged`.
+The fallback is narrow. Only the `Pull request is in clean status` answer, which GitHub sometimes sends with the prefix doubled, sends the run to `PUT /repos/<owner>/<repo>/pulls/<number>/merge` with `merge_method: squash` and the same headline and body. Branch protection still applies there. Any other refusal stays fatal, and the log names `already`, `enabled` or `merged`.
 
 `release-token` only reads. On GitHub, pass the workflow's own `GITHUB_TOKEN` with `permissions: contents: read`, and pass nothing at all for a public repository. On Forgejo, make a token with `read:repository` on the release repository and keep it in that project's secrets.
 

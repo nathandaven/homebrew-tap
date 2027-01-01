@@ -578,7 +578,10 @@ var ENABLE_AUTO_MERGE = `mutation ($pullRequestId: ID!, $headline: String!, $bod
   }
 }`;
 var CONFLICTS = /* @__PURE__ */ new Set([409, 422]);
-var CLEAN_STATUS = "Pull request is in clean status";
+var CLEAN_STATUS = /* @__PURE__ */ new Set([
+  "Pull request is in clean status",
+  "Pull request Pull request is in clean status"
+]);
 var ApiError = class extends Error {
   status;
   body;
@@ -878,7 +881,8 @@ var GitHubTap = class {
       });
       return "enabled";
     } catch (error) {
-      const clean = error instanceof GraphQLError && error.messages.length === 1 && error.messages[0] === CLEAN_STATUS;
+      const messages = error instanceof GraphQLError ? error.messages : [];
+      const clean = messages.length === 1 && messages[0] !== void 0 && CLEAN_STATUS.has(messages[0]);
       if (!clean) throw error;
     }
     await this.squashMerge(number, options);

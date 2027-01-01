@@ -78,8 +78,14 @@ const ENABLE_AUTO_MERGE = `mutation ($pullRequestId: ID!, $headline: String!, $b
 /** The statuses the api answers with when something else got there first */
 const CONFLICTS = new Set([409, 422])
 
-/** The one graphql message that means the pull request is mergeable now, not later */
-const CLEAN_STATUS = "Pull request is in clean status"
+/**
+ * The graphql messages that mean the pull request is mergeable now, not later.
+ * GitHub repeats the prefix on the mutation, so the form it really sends comes in whole.
+ */
+const CLEAN_STATUS = new Set([
+  "Pull request is in clean status",
+  "Pull request Pull request is in clean status",
+])
 
 /** An api answer the action could not use, kept whole so a caller can tell a race from a failure */
 export class ApiError extends Error {
@@ -451,7 +457,8 @@ export class GitHubTap implements WritableTap {
       })
       return "enabled"
     } catch (error) {
-      const clean = error instanceof GraphQLError && error.messages.length === 1 && error.messages[0] === CLEAN_STATUS
+      const messages = error instanceof GraphQLError ? error.messages : []
+      const clean = messages.length === 1 && messages[0] !== undefined && CLEAN_STATUS.has(messages[0])
       if (!clean) throw error
     }
 
