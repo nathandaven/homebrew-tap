@@ -46,6 +46,8 @@ Homebrew reads the variable at download time, so a `brew upgrade` needs it expor
 
 It turns on GitHub native squash auto-merge by default, and GitHub merges once branch protection reports the `action` and `formula` checks green. The action never merges and never polls. Pass `auto-merge: false` to review by hand.
 
+The `tap-token` needs Contents: read and write, Pull requests: read and write, and Administration: read, which is what the branch protection lookup uses.
+
 It reads published assets only, so it works the same for a GoReleaser project, a Rust `cargo dist` project and a Node/pnpm project. Nothing in it runs your build tool.
 
 ```yaml

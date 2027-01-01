@@ -58,6 +58,6 @@ Every download url here is a release asset, so a livecheck cannot point at one. 
 - Keep the action free of runtime dependencies, so a Forgejo runner needs no registry. pnpm only, never npm or npx.
 - Install and uninstall logic belongs in the template, because it is the part that differs by project.
 - The action turns on native squash auto-merge by default, so GitHub merges once `action` and `formula` pass. `auto-merge: false` keeps the review step, and the action itself never merges.
-- Require those two checks on `main`. The action reads branch protection before it opens the pull request, so auto-merge never settles one ahead of CI.
+- Require those two checks on `main`, which the action reads before it opens the pull request.
 - Release branches belong to the action. It resets them to `main`, so review edits belong in the manifest or template.
-- Tokens stay in the environment. Never print one, and never write one into a fixture.
+- Tokens stay in the environment. Never print one, and never write one into a fixture. The tap token needs Administration: read for the protection lookup, because Contents and Pull requests alone leave it at 403.

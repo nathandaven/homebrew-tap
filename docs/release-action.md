@@ -32,7 +32,7 @@ The action knows nothing about how the release was built. It reads what a projec
 
 ## Permissions
 
-`tap-token` needs to write contents and pull requests on this tap, and to read branch protection there. A fine-grained token takes Contents: read and write, Pull requests: read and write, plus Administration: read for the protection lookup. A classic token takes `repo`.
+`tap-token` needs Contents: read and write and Pull requests: read and write on this tap. It also needs Administration: read, which the branch protection lookup uses, and Contents and Pull requests alone leave that call at 403. A classic token takes `repo`.
 
 The protection lookup is what keeps auto-merge behind CI. `main` must require the `action` and `formula` checks. A run stops before it opens a pull request when either is missing. A repeated run reads the current auto-merge state first, so an enabled pull request is left alone.
 

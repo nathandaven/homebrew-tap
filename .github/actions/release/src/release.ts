@@ -51,7 +51,7 @@ export interface TapFile {
 /** The checks branch protection requires on the tap, which native auto-merge waits for */
 export const AUTO_MERGE_CHECKS = ["action", "formula"]
 
-/** The headline native auto-merge puts on the squash commit */
+/** The body native auto-merge puts on the squash commit */
 const AUTO_MERGE_BODY = "verified release assets and ci checks"
 
 /** An open pull request */
