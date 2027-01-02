@@ -2,7 +2,7 @@ class Slice < Formula
   desc "Git worktree manager built around slices"
   homepage "https://git.daven.cc/nathan/slice"
   version "1.0.2"
-  license "MIT"
+  license "GPL-3.0-only"
 
   # the forgejo release is private, so the download only answers when a token rides along
   token = ENV["HOMEBREW_FORGEJO_TOKEN"].to_s

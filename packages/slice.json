@@ -3,7 +3,7 @@
   "kind": "formula",
   "description": "Git worktree manager built around slices",
   "homepage": "https://git.daven.cc/nathan/slice",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "bin": "slice",
   "target": {
     "path": "Formula/slice.rb",

@@ -1,0 +1,27 @@
+cask "{{package}}" do
+  version "{{version}}"
+  sha256 "{{sha256.universal}}"
+
+  # the forgejo release is private, so the download only answers when a token rides along
+  token = ENV["{{token-env}}"].to_s
+  headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
+
+  url "{{url.universal}}",
+      headers: headers,
+      verified: "git.daven.cc/nathan/glowstone/"
+
+  name "Glowstone"
+  desc "{{description}}"
+  homepage "{{homepage}}"
+
+  app "Glowstone.app"
+
+  uninstall quit: "org.daven.glowstone"
+
+  zap trash: [
+    "~/Library/Application Support/Glowstone",
+    "~/Library/Caches/org.daven.glowstone",
+    "~/Library/Preferences/org.daven.glowstone.plist",
+    "~/Library/Saved Application State/org.daven.glowstone.savedState",
+  ]
+end

@@ -1,0 +1,24 @@
+{
+  "package": "glowstone-app",
+  "kind": "cask",
+  "description": "Obsidian-compatible vault client with a Zed-style window",
+  "homepage": "https://git.daven.cc/nathan/glowstone",
+  "license": "AGPL-3.0-or-later",
+  "target": {
+    "path": "Casks/glowstone-app.rb",
+    "template": "packages/glowstone-app.rb.template"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "glowstone",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "universal": "glowstone_{version}_macos_universal.zip"
+    }
+  }
+}
