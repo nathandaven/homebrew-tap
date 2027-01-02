@@ -55,7 +55,7 @@ test("the package list holds one sorted row per package", () => {
   const table = packageTable([manifest("slice"), manifest("clout", { kind: "cask" })], "nathandaven/tap")
 
   assert.deepEqual(table.split("\n"), [
-    "| package | what it does | install |",
+    "| package | description | install |",
     "| --- | --- | --- |",
     "| [clout](https://example.test/clout) | The clout tool | `brew install --cask nathandaven/tap/clout` |",
     "| [slice](https://example.test/slice) | The slice tool | `brew install nathandaven/tap/slice` |",

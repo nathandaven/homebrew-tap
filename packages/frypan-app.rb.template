@@ -6,8 +6,9 @@ cask "{{package}}" do
   token = ENV["{{token-env}}"].to_s
   headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
 
-  url "{{url.universal}}",
-      headers: headers,
+  # the version rides in the url, which is what brew audit reads it for
+  url "{{cask-url.universal}}",
+      header: headers,
       verified: "git.daven.cc/nathan/frypan/"
 
   name "Frypan"
@@ -15,6 +16,8 @@ cask "{{package}}" do
   homepage "{{homepage}}"
 
   app "Frypan.app"
+  # the app bundle carries the tool, so one install puts both on the machine
+  binary "#{appdir}/Frypan.app/Contents/MacOS/frypan"
 
   uninstall quit: "cc.daven.frypan"
 

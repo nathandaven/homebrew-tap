@@ -41,6 +41,9 @@ class {{class}} < Formula
     end
   end
 
+  # the cask carries this tool inside the app bundle, so the two never land together
+  conflicts_with cask: "glowstone-app"
+
   def install
     bin.install "{{bin}}"
   end

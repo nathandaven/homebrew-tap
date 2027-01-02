@@ -26,13 +26,13 @@ export HOMEBREW_FORGEJO_TOKEN=...
 ## Packages
 
 <!-- packages:start -->
-| package | what it does | install |
+| package | description | install |
 | --- | --- | --- |
 | [clout](https://git.daven.cc/nathan/clout) | Count the commits and stats your forges report for your profile | `brew install nathandaven/tap/clout` |
 | [freakbob](https://git.daven.cc/nathan/freakbob) | Terminal agent in Go, with its behaviour written in Lua | `brew install nathandaven/tap/freakbob` |
-| [frypan](https://git.daven.cc/nathan/frypan) | Launcher and clipboard tool on the command line | `brew install nathandaven/tap/frypan` |
+| [frypan](https://git.daven.cc/nathan/frypan) | Clipboard history and app launcher from the terminal | `brew install nathandaven/tap/frypan` |
 | [frypan-app](https://git.daven.cc/nathan/frypan) | Spotlight-style launcher in the menu bar, on alt+space | `brew install --cask nathandaven/tap/frypan-app` |
-| [glowstone](https://git.daven.cc/nathan/glowstone) | Obsidian-compatible vault client on the command line | `brew install nathandaven/tap/glowstone` |
+| [glowstone](https://git.daven.cc/nathan/glowstone) | Obsidian-compatible vault client in the terminal | `brew install nathandaven/tap/glowstone` |
 | [glowstone-app](https://git.daven.cc/nathan/glowstone) | Obsidian-compatible vault client with a Zed-style window | `brew install --cask nathandaven/tap/glowstone-app` |
 | [go-template](https://git.daven.cc/nathan/go-template) | Starting point for a cobra command-line app | `brew install nathandaven/tap/go-template` |
 | [sapphire](https://git.daven.cc/nathan/sapphire) | Local daemon and dashboard for tickets, pull requests and agents | `brew install nathandaven/tap/sapphire` |

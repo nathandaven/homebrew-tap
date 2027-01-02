@@ -1,7 +1,7 @@
 {
   "package": "frypan",
   "kind": "formula",
-  "description": "Launcher and clipboard tool on the command line",
+  "description": "Clipboard history and app launcher from the terminal",
   "homepage": "https://git.daven.cc/nathan/frypan",
   "license": "MIT",
   "bin": "frypan",

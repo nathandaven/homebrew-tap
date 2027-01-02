@@ -591,6 +591,28 @@ test("a bin list installs every binary it names", async (t) => {
   assert.match(prepared.rendered, /^    bin\.install "widget", "widgetd"$/m)
 })
 
+test("a cask url carries the version stanza and the plain url does not", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const declared = manifest(service.url)
+  const tap = new MemoryTap({
+    files: {
+      "packages/widget.json": JSON.stringify({
+        ...declared,
+        kind: "cask",
+        bin: undefined,
+        target: { path: "Casks/widget.rb", template: "packages/widget.rb.template" },
+      }),
+      "packages/widget.rb.template": "url \"{{cask-url.macos_arm64}}\"\nplain \"{{url.macos_arm64}}\"\n",
+    },
+  })
+
+  const prepared = await prepareRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN })
+  assert.match(prepared.rendered, /^url ".*widget_#\{version\}_darwin_arm64\.tar\.gz"$/m)
+  assert.match(prepared.rendered, /^plain ".*widget_0\.1\.7_darwin_arm64\.tar\.gz"$/m)
+})
+
 test("a bin list with a name ruby cannot take stops the run", async () => {
   const declared = manifest("https://example.test")
   const tap = new MemoryTap({
