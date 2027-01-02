@@ -1,14 +1,12 @@
 {
   "package": "frypan",
-  "kind": "formula",
-  "description": "Clipboard history and app launcher from the terminal",
+  "kind": "cask",
+  "description": "Spotlight-style launcher in the menu bar, on alt+space",
   "homepage": "https://git.daven.cc/nathan/frypan",
   "license": "MIT",
-  "bin": "frypan",
   "target": {
-    "path": "Formula/frypan.rb",
-    "template": "packages/frypan.rb.template",
-    "class": "Frypan"
+    "path": "Casks/frypan.rb",
+    "template": "packages/frypan.rb.template"
   },
   "release": {
     "forge": "forgejo",
@@ -20,10 +18,7 @@
   "assets": {
     "checksums": "checksums.txt",
     "platforms": {
-      "macos_arm64": "frypan_{version}_darwin_arm64.tar.gz",
-      "macos_intel": "frypan_{version}_darwin_amd64.tar.gz",
-      "linux_arm64": "frypan_{version}_linux_arm64.tar.gz",
-      "linux_intel": "frypan_{version}_linux_amd64.tar.gz"
+      "universal": "frypan_{version}_macos_universal.zip"
     }
   }
 }

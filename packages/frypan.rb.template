@@ -1,54 +1,30 @@
-class {{class}} < Formula
-  desc "{{description}}"
-  homepage "{{homepage}}"
+cask "{{package}}" do
   version "{{version}}"
-  license "{{license}}"
+  sha256 "{{sha256.universal}}"
 
   # the forgejo release is private, so the download only answers when a token rides along
   token = ENV["{{token-env}}"].to_s
   headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
 
-  # the source repo is the git remote, which is also where the release tags live
-  head "ssh://git@ssh.git.daven.cc/nathan/frypan.git"
+  # the version rides in the url, which is what brew audit reads it for
+  url "{{cask-url.universal}}",
+      header: headers,
+      verified: "git.daven.cc/nathan/frypan/"
 
-  livecheck do
-    url :head
-    strategy :git
-    regex(/^v(\d+\.\d+\.\d+)$/i)
-  end
+  name "Frypan"
+  desc "{{description}}"
+  homepage "{{homepage}}"
 
-  on_macos do
-    on_arm do
-      url "{{url.macos_arm64}}", headers: headers
-      sha256 "{{sha256.macos_arm64}}"
-    end
+  app "Frypan.app"
+  # the app bundle carries the tool, so one install puts both on the machine
+  binary "#{appdir}/Frypan.app/Contents/MacOS/frypan"
 
-    on_intel do
-      url "{{url.macos_intel}}", headers: headers
-      sha256 "{{sha256.macos_intel}}"
-    end
-  end
+  uninstall quit: "cc.daven.frypan"
 
-  on_linux do
-    on_arm do
-      url "{{url.linux_arm64}}", headers: headers
-      sha256 "{{sha256.linux_arm64}}"
-    end
-
-    on_intel do
-      url "{{url.linux_intel}}", headers: headers
-      sha256 "{{sha256.linux_intel}}"
-    end
-  end
-
-  # the cask carries this tool inside the app bundle, so the two never land together
-  conflicts_with cask: "frypan-app"
-
-  def install
-    bin.install "{{bin}}"
-  end
-
-  test do
-    assert_match "frypan", shell_output("#{bin}/frypan --help")
-  end
+  zap trash: [
+    "~/Library/Caches/frypan",
+    "~/Library/Preferences/cc.daven.frypan.plist",
+    "~/Library/LaunchAgents/cc.daven.frypan.plist",
+    "~/Library/Saved Application State/cc.daven.frypan.savedState",
+  ]
 end
