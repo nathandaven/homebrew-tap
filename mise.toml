@@ -1,0 +1,95 @@
+# node 24 is what the runner in ci.yml uses and what the action declares in
+# engines, so pin the major rather than the newest line. Ruby is not managed
+# here because ci.yml takes it from linuxbrew, and a local brew install of ruby
+# matches that. `mise run formula` says so when ruby is absent.
+[tools]
+node = "24"
+pnpm = "12"
+act = "latest"
+
+# the action, its lockfile and its tests live in .github/actions/release, so
+# every task that touches them runs from there.
+
+[tasks.help]
+description = "list the tasks and what they do"
+run = "mise tasks ls"
+
+[tasks.setup]
+description = "install the action's dependencies from the lockfile"
+dir = ".github/actions/release"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.typecheck]
+description = "typecheck the action"
+dir = ".github/actions/release"
+run = "pnpm typecheck"
+
+[tasks.test]
+description = "run the action's tests"
+dir = ".github/actions/release"
+run = "pnpm test"
+
+[tasks.check]
+description = "run both checks ci.yml runs for the action job"
+depends = ["typecheck", "test"]
+
+[tasks.readme]
+description = "check the readme package table against packages/"
+dir = ".github/actions/release"
+run = "node src/cli.ts --readme --check --root ../../.."
+
+[tasks.render]
+description = "rewrite the readme package table from packages/"
+dir = ".github/actions/release"
+run = "node src/cli.ts --readme --write --root ../../.."
+
+[tasks.formula]
+description = "check the formulas the way the formula job does"
+run = """
+set -e
+if ! command -v brew >/dev/null
+then
+  printf 'brew is missing, install it first\\n' >&2
+  exit 1
+fi
+for file in Formula/*.rb Casks/*.rb
+do
+  [ -e "$file" ] || continue
+  ruby -c "$file"
+done
+# a loose file misses the tap's own rubocop config, so drop the two cops it allows
+brew style --except-cops Style/Documentation,Style/FrozenStringLiteralComment Formula/*.rb Casks/*.rb
+# audit only speaks about a tapped formula, and brew holds the tap clone it was
+# installed from, which is this directory only when that clone is this checkout
+tap=$(brew --repository nathandaven/tap 2>/dev/null || true)
+if [ "$tap" != "$PWD" ]
+then
+  printf 'skipped brew audit, because brew holds %s and not %s\\n' "${tap:-no clone}" "$PWD"
+  exit 0
+fi
+brew trust nathandaven/tap
+brew style nathandaven/tap
+for formula in Formula/*.rb
+do
+  brew audit --strict "nathandaven/tap/$(basename "$formula" .rb)"
+done
+"""
+
+# act runs the action job faithfully: it pulls the image once, then takes about
+# ten seconds. The formula job is out of reach, because the image carries no
+# brew and no ruby, and act only runs Linux containers, so it cannot stand in
+# for a macOS check either. `mise run formula` is what covers that.
+[tasks.ci]
+description = "run the action job of ci.yml locally under act"
+run = """
+set -e
+# act dials the socket itself, so hand it the endpoint the docker cli already
+# uses rather than the /var/run/docker.sock it would guess on its own
+export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect | jq -r '.[0].Endpoints.docker.Host')}"
+image=catthehacker/ubuntu:act-24.04
+# docker pulls through the credential helper while act does not, so pull here
+docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+# --pull=false keeps act off that broken path, and --no-cache-server stops
+# setup-node failing its own post step, which looks for a cache no local run keeps
+exec act -W .github/workflows/ci.yml -j action --pull=false --no-cache-server -P "ubuntu-latest=$image"
+"""
