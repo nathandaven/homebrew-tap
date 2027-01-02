@@ -60,7 +60,7 @@ export function packageTable(manifests: PackageManifest[], tapName: string): str
     })
 
   return [
-    "| package | what it does | install |",
+    "| package | description | install |",
     "| --- | --- | --- |",
     ...rows,
   ].join("\n")

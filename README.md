@@ -26,7 +26,7 @@ export HOMEBREW_FORGEJO_TOKEN=...
 ## Packages
 
 <!-- packages:start -->
-| package | what it does | install |
+| package | description | install |
 | --- | --- | --- |
 | [clout](https://git.daven.cc/nathan/clout) | Count the commits and stats your forges report for your profile | `brew install nathandaven/tap/clout` |
 | [freakbob](https://git.daven.cc/nathan/freakbob) | Terminal agent in Go, with its behaviour written in Lua | `brew install nathandaven/tap/freakbob` |
