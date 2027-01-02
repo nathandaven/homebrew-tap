@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { createLogger } from "../src/log.ts"
+import { PACKAGES_END, PACKAGES_START } from "../src/readme.ts"
 import { assetName, prepareRelease, pullRequestBody, releaseBranch, runRelease } from "../src/release.ts"
 import {
   MemoryTap,
@@ -88,6 +89,33 @@ test("runRelease writes the rendered formula and opens one pull request", async 
   assert.equal(opened.base, "main")
   assert.equal(opened.title, "Update widget to 0.1.7")
   assert.match(String(opened.body), /matched `checksums\.txt`/)
+})
+
+test("a release also keeps the package list in the readme current", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  tap.files.set("README.md", `# tap\n\n${PACKAGES_START}\nstale\n${PACKAGES_END}\n`)
+
+  await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN, tapName: "someone/tap" })
+
+  const readme = tap.writes.find((write) => write.path === "README.md")
+  assert.ok(readme, "the run never wrote the readme")
+  assert.equal(readme.branch, "release/widget-0.1.7")
+  assert.equal(readme.message, "Update the package list")
+  assert.match(readme.content, /^\| \[widget\]\(https:\/\/example\.test\/widget\) \| A widget for the test suite \| `brew install someone\/tap\/widget` \|$/m)
+  assert.doesNotMatch(readme.content, /stale/)
+})
+
+test("a tap with no readme loses nothing when a release lands", async (t) => {
+  const service = await forge()
+  t.after(() => service.close())
+
+  const tap = tapFor(service.url)
+  await runRelease({ packageName: "widget", tag: "v0.1.7", tap, releaseToken: RELEASE_TOKEN, tapName: "someone/tap" })
+
+  assert.deepEqual(tap.writes.map((write) => write.path), ["Formula/widget.rb"])
 })
 
 test("a second run against the same release changes nothing", async (t) => {

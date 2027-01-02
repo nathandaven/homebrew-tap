@@ -1,85 +1,49 @@
 # homebrew-tap
 
-The central tap for every nathan release: private Forgejo builds at [git.daven.cc](https://git.daven.cc) and public GitHub ones, as formulas and as casks.
+Every formula and cask I ship, whether its release lives on a private Forgejo or on GitHub.
 
-## Install a formula
+## Install
 
 ```bash
 brew tap nathandaven/tap
 brew trust nathandaven/tap
-brew install go-template
 ```
 
-A third-party tap has to be trusted before Homebrew 7 loads a formula from it, so `brew trust` comes before the install. Name one formula to trust it alone:
+Homebrew loads nothing from a third-party tap before it is trusted, so `brew trust` comes first. Reaching a package by its full name skips the tap step and trusts that one package on the way:
 
 ```bash
-brew trust --formula nathandaven/tap/go-template
+brew install nathandaven/tap/<package>
 ```
 
-Or reach the formula without tapping at all, which trusts it on the way:
-
-```bash
-brew install nathandaven/tap/go-template
-```
-
-A cask works the same way, with `--cask` on the trust and install lines:
-
-```bash
-brew trust --cask nathandaven/tap/grexp-app
-brew install --cask nathandaven/tap/grexp-app
-```
-
-## Private Forgejo releases
-
-A formula built from a private Forgejo release sends a token in its download headers, so `brew` needs one before it fetches anything. Make a Forgejo token with `read:repository` on the release repository, then export it:
+A package built from a private Forgejo release reads a token when it downloads, so export one with `read:repository` on that repository before the install:
 
 ```bash
 export HOMEBREW_FORGEJO_TOKEN=...
-brew install go-template
 ```
 
-Homebrew reads the variable at download time, so a `brew upgrade` needs it exported in that shell too. Without it the forge returns a login page or an authentication error, and the download stops. Keep the token out of your shell history by reading it from a file or a secret manager.
+A `brew upgrade` needs the variable in that shell too.
 
-## Releases without hand editing
+## Packages
 
-`.github/actions/release` turns a forge release into a pull request on this tap. It reads `packages/<package>.json`, checks each asset against the release checksums and digests, renders `packages/<package>.rb.template` into a formula or a cask, and opens a pull request. Only the checksums file comes down. `verify-bytes: true` hashes the binaries too. A repeated run reuses the branch and pull request. The action resets it to `main` before writing, so review changes belong in the manifest or template.
+<!-- packages:start -->
+| package | what it does | install |
+| --- | --- | --- |
+| [clout](https://git.daven.cc/nathan/clout) | Count the commits and stats your forges report for your profile | `brew install nathandaven/tap/clout` |
+| [freakbob](https://git.daven.cc/nathan/freakbob) | Terminal agent in Go, with its behaviour written in Lua | `brew install nathandaven/tap/freakbob` |
+| [frypan](https://git.daven.cc/nathan/frypan) | Launcher and clipboard tool on the command line | `brew install nathandaven/tap/frypan` |
+| [frypan-app](https://git.daven.cc/nathan/frypan) | Spotlight-style launcher in the menu bar, on alt+space | `brew install --cask nathandaven/tap/frypan-app` |
+| [glowstone](https://git.daven.cc/nathan/glowstone) | Obsidian-compatible vault client on the command line | `brew install nathandaven/tap/glowstone` |
+| [glowstone-app](https://git.daven.cc/nathan/glowstone) | Obsidian-compatible vault client with a Zed-style window | `brew install --cask nathandaven/tap/glowstone-app` |
+| [go-template](https://git.daven.cc/nathan/go-template) | Starting point for a cobra command-line app | `brew install nathandaven/tap/go-template` |
+| [sapphire](https://git.daven.cc/nathan/sapphire) | Local daemon and dashboard for tickets, pull requests and agents | `brew install nathandaven/tap/sapphire` |
+| [slice](https://git.daven.cc/nathan/slice) | Git worktree manager built around slices | `brew install nathandaven/tap/slice` |
+| [tinter](https://git.daven.cc/nathan/tinter) | Theme manager and generator for tinted themes | `brew install nathandaven/tap/tinter` |
+| [tmux-status-line](https://git.daven.cc/nathan/tmux-status-line) | Every tmux status line segment in one binary | `brew install nathandaven/tap/tmux-status-line` |
+<!-- packages:end -->
 
-It turns on native squash auto-merge by default, so GitHub merges once the `action` and `formula` checks pass. A clean pull request is squashed at once. Pass `auto-merge: false` to review by hand.
+Each row comes from `packages/<package>.json`, and a release rewrites the list above. Change a manifest rather than this file.
 
-That needs repository auto-merge on, and a `tap-token` with Contents: read and write, Pull requests: read and write and Administration: read.
+## Working on the tap
 
-It reads published assets only, so a GoReleaser project, a Rust `cargo dist` project and a Node/pnpm project all look the same. Nothing in it runs your build tool.
-
-```yaml
-- uses: nathandaven/homebrew-tap/.github/actions/release@main
-  with:
-    package: go-template
-    tag: ${{ github.ref_name }}
-    tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-    release-token: ${{ secrets.GITHUB_TOKEN }}
-```
-
-Forgejo calls the same action by its full url, because a Forgejo runner does not resolve a bare `owner/repo@ref` to GitHub:
-
-```yaml
-- uses: https://github.com/nathandaven/homebrew-tap/.github/actions/release@main
-  with:
-    package: go-template
-    tag: ${{ github.ref_name }}
-    tap-token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-    release-token: ${{ secrets.GITEA_TOKEN }}
-```
-
-[`docs/release-action.md`](docs/release-action.md) covers every input, every output, the token permissions each one needs, a workflow example per build system, and the local cli.
-
-## Adding a package
-
-Write `packages/<name>.json` and `packages/<name>.rb.template`, then render the first formula or cask from this checkout:
-
-```bash
-cd .github/actions/release
-pnpm install
-RELEASE_TOKEN=... node src/cli.ts --package <name> --tag v<version> --write
-```
-
-Node 24 runs the TypeScript action source directly. There is no generated bundle to commit. Run `pnpm typecheck` and `pnpm test` before you push.
+- [`docs/adding-a-package.md`](docs/adding-a-package.md) is how a new formula or cask gets here, and the checks to run before you push.
+- [`docs/release-action.md`](docs/release-action.md) is the action that turns a forge release into the pull request behind each bump.

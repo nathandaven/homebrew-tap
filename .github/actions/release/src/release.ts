@@ -2,6 +2,7 @@ import { fetchDigest, fetchText, parseChecksums } from "./download.ts"
 import { downloadHeaders, fetchRelease } from "./forge.ts"
 import type { ForgeRelease, ForgeReleaseSource } from "./forge.ts"
 import { checkPackageName, checkRepository, checkTargetPath, checkTemplatePath } from "./paths.ts"
+import { README_PATH, packageTable, replacePackages } from "./readme.ts"
 import { render } from "./template.ts"
 import type { TemplateValues } from "./template.ts"
 import { allowedOrigins, checkAssetUrl, checkBaseUrl } from "./urls.ts"
@@ -81,6 +82,7 @@ export type AutoMergeState = "already" | "enabled" | "merged"
 /** A tap the action can read a package out of */
 export interface Tap {
   readFile(path: string, ref?: string): Promise<TapFile | null>
+  listFiles(directory: string): Promise<string[]>
 }
 
 /** A tap the action can also write a formula pull request to */
@@ -118,6 +120,8 @@ export interface RunOptions extends PrepareOptions {
   tap: WritableTap
   publish?: boolean
   autoMerge?: boolean
+  // how a brew command names this tap, which the readme spells out
+  tapName?: string
 }
 
 /** What a run did */
@@ -224,6 +228,24 @@ export async function loadManifest(tap: Tap, packageName: string): Promise<Packa
   const file = await tap.readFile(path)
   if (!file) throw new Error(`the tap has no ${path}, so there is nothing to release`)
   return checkManifest(JSON.parse(file.content) as Partial<PackageManifest>, packageName, path)
+}
+
+/**
+ * Reads the ruby template a package renders into.
+ * @param tap the tap to read from
+ * @param manifest the package manifest
+ * @returns the template text
+ */
+/**
+ * Reads every package manifest the tap holds.
+ * @param tap the tap to read from
+ * @returns the checked manifests, in the order the tap lists them
+ */
+export async function loadAllManifests(tap: Tap): Promise<PackageManifest[]> {
+  const names = (await tap.listFiles("packages"))
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => name.slice(0, -".json".length))
+  return Promise.all(names.map((name) => loadManifest(tap, name)))
 }
 
 /**
@@ -474,6 +496,34 @@ async function enableAutoMerge(
 }
 
 /**
+ * Rewrites the package list a readme carries, so the install commands on it stay current.
+ * A tap that never wrote a list keeps its readme as it is.
+ * @param tap the tap that holds the readme
+ * @param branch the branch the run writes to
+ * @param tapName the tap a brew command names
+ * @param log the sink for a line about what happened
+ * @returns resolves once the readme is up to date
+ */
+async function refreshReadme(
+  tap: WritableTap,
+  branch: string,
+  tapName: string,
+  log: (line: string) => void,
+): Promise<void> {
+  const readme = await tap.readFile(README_PATH, branch)
+  if (!readme) {
+    log(`the tap has no ${README_PATH}, so the package list went nowhere`)
+    return
+  }
+
+  const updated = replacePackages(readme.content, packageTable(await loadAllManifests(tap), tapName))
+  if (updated === readme.content) return
+
+  await tap.writeFile(README_PATH, updated, { branch, message: "Update the package list" })
+  log(`wrote ${README_PATH} on ${branch}`)
+}
+
+/**
  * Reads the package, verifies the release assets and renders the template, without changing anything.
  * A tag that is not a version, or a version with no release behind it, comes back as a skip.
  * @param options the package, the tag, the tap to read and the token the forge wants
@@ -563,7 +613,7 @@ export async function prepareRelease(options: PrepareOptions): Promise<PreparedR
  * @returns what the run did
  */
 export async function runRelease(options: RunOptions): Promise<ReleaseResult> {
-  const { tap, publish = true, autoMerge = true, log = () => {} } = options
+  const { tap, publish = true, autoMerge = true, tapName = "", log = () => {} } = options
   const prepared = await prepareRelease(options)
 
   if (prepared.skipped) {
@@ -599,6 +649,7 @@ export async function runRelease(options: RunOptions): Promise<ReleaseResult> {
   await tap.ensureBranch(branch)
   await tap.writeFile(targetPath, rendered, { branch, message: `Update ${manifest.package} to ${version}` })
   log(`wrote ${targetPath} on ${branch}`)
+  if (tapName) await refreshReadme(tap, branch, tapName, log)
 
   const existing = await tap.findPullRequest(branch)
   if (existing) {

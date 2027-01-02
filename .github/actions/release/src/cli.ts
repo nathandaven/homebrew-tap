@@ -5,12 +5,15 @@ import { join } from "node:path"
 
 import { LocalTap } from "./local.ts"
 import { createLogger, redact } from "./log.ts"
-import { prepareRelease } from "./release.ts"
+import { README_PATH, packageTable, replacePackages } from "./readme.ts"
+import { loadAllManifests, prepareRelease } from "./release.ts"
 
 const USAGE = `tap-release reads the release behind a tag, checks its assets and updates a formula or a cask.
+  It also rewrites the package list a readme carries, so the install commands stay current.
 
 Usage
   tap-release --package <name> --tag <tag> [--print] [--check] [--write] [--json] [--verify-bytes]
+  tap-release --readme [--print] [--check] [--write]
 
 Examples
   tap-release --package go-template --tag v0.1.7 --print
@@ -18,6 +21,7 @@ Examples
   tap-release --package go-template --tag v0.1.7 --write
   tap-release --package go-template --tag v0.1.7 --json
   tap-release --package go-template --tag v0.1.7 --verify-bytes --check
+  tap-release --readme --check
 
 Flags
   -p, --package <name>   package to release, matching packages/<name>.json
@@ -27,6 +31,8 @@ Flags
       --check            exit 1 when the committed file does not match the release
       --write            write the rendered file into the checkout
       --json             print one result document on stdout
+      --readme           work on the package list in the readme instead of a package
+      --tap-name <name>  tap a brew command names, nathandaven/tap by default
       --verify-bytes     download every asset and hash it, instead of trusting the
                          checksums file and the release digests
   -q, --quiet            print nothing but the result
@@ -47,6 +53,8 @@ interface CommandLine {
   package?: string
   tag?: string
   root?: string
+  readme: boolean
+  "tap-name"?: string
   print: boolean
   check: boolean
   write: boolean
@@ -78,6 +86,8 @@ function parseCommandLine(argv: string[]): CommandLine | null {
       package: { type: "string", short: "p" },
       tag: { type: "string", short: "t" },
       root: { type: "string" },
+      readme: { type: "boolean", default: false },
+      "tap-name": { type: "string" },
       print: { type: "boolean", default: false },
       check: { type: "boolean", default: false },
       write: { type: "boolean", default: false },
@@ -102,6 +112,52 @@ function usageError(message: string): never {
   process.exit(EXIT_USAGE)
 }
 
+/** The tap a brew command names unless the caller says otherwise */
+const DEFAULT_TAP_NAME = "nathandaven/tap"
+
+/**
+ * Rewrites the package list the readme carries, and reports what it found.
+ * @param options the checkout, the flags, and the tap a brew command names
+ * @returns nothing
+ */
+async function readmeRun({
+  root,
+  write: writeFiles,
+  print,
+  check,
+  quiet,
+  tapName,
+}: {
+  root: string
+  write: boolean
+  print: boolean
+  check: boolean
+  quiet: boolean
+  tapName: string
+}): Promise<void> {
+  const tap = new LocalTap(root, { write: writeFiles })
+  const table = packageTable(await loadAllManifests(tap), tapName)
+  const readme = await tap.readFile(README_PATH)
+  if (!readme) throw new Error(`the tap has no ${README_PATH}, so there is no package list to put the packages in`)
+
+  const updated = replacePackages(readme.content, table)
+  const changed = updated !== readme.content
+
+  if (print) process.stdout.write(table)
+
+  if (writeFiles && changed) {
+    await tap.writeFile(README_PATH, updated, { branch: "", message: "" })
+    if (!quiet) write(`wrote ${README_PATH}`)
+  } else if (!quiet && !print) {
+    write(`${README_PATH} ${changed ? "differs from" : "matches"} the package manifests`)
+  }
+
+  if (check && changed) {
+    write(`${README_PATH} does not match the package manifests, run with --write to update it`)
+    process.exitCode = 1
+  }
+}
+
 /**
  * Runs one release against the checkout, and reports what it found.
  * @returns nothing
@@ -119,9 +175,23 @@ async function main(): Promise<void> {
     process.exit(0)
   }
 
+  if (values.print && values.json) usageError("--print and --json cannot share a run, pick one")
+
+  if (values.readme) {
+    if (values.json) usageError("--readme and --json cannot share a run, pick one")
+    await readmeRun({
+      root: values.root ?? process.cwd(),
+      write: values.write,
+      print: values.print,
+      check: values.check,
+      quiet: values.quiet,
+      tapName: values["tap-name"] ?? DEFAULT_TAP_NAME,
+    })
+    return
+  }
+
   if (!values.package) usageError("--package is required")
   if (!values.tag) usageError("--tag is required")
-  if (values.print && values.json) usageError("--print and --json cannot share a run, pick one")
 
   const releaseToken = process.env.RELEASE_TOKEN ?? process.env.HOMEBREW_FORGEJO_TOKEN ?? ""
   const logger = createLogger({

@@ -45,6 +45,8 @@ jobs:
         run: pnpm typecheck
       - name: test
         run: pnpm test
+      - name: check the package list
+        run: node src/cli.ts --readme --check --root ../../..
 
   formula:
     name: formula
