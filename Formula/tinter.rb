@@ -46,6 +46,6 @@ class Tinter < Formula
   end
 
   test do
-    assert_match "tinter #{version}", shell_output("#{bin}/tinter --version")
+    assert_match "tinter version #{version}", shell_output("#{bin}/tinter --version")
   end
 end
