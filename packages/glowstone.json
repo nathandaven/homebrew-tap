@@ -1,7 +1,7 @@
 {
   "package": "glowstone",
   "kind": "formula",
-  "description": "Obsidian-compatible vault client on the command line",
+  "description": "Obsidian-compatible vault client in the terminal",
   "homepage": "https://git.daven.cc/nathan/glowstone",
   "license": "AGPL-3.0-or-later",
   "bin": "glowstone",

@@ -126,7 +126,7 @@ The action never runs the build tool. It reads the release the tool already publ
 - `release.token-env` is the environment variable name a private release reads its download token from. It reaches the template as `{{token-env}}`, so one template serves a Forgejo release and a public GitHub one.
 - `assets.checksums` is the checksums file name, and `assets.platforms` maps a template key to an asset name pattern. The pattern takes `{version}`. A single universal build uses one key, such as `universal`.
 
-`packages/<package>.rb.template` is the tap file, with `{{ }}` placeholders for the values above. Each platform key becomes `{{url.<key>}}`, `{{sha256.<key>}}` and `{{asset.<key>}}`. The renderer stops on a placeholder it has no value for, so a file never goes out with a blank in it.
+`packages/<package>.rb.template` is the tap file, with `{{ }}` placeholders for the values above. Each platform key becomes `{{url.<key>}}`, `{{sha256.<key>}}` and `{{asset.<key>}}`. A cask reads `{{cask-url.<key>}}` too: a cask url has to carry `#{version}` where the version was, because `brew audit` reads a url without it as one that never changes and refuses a sha256 for it. So a cask writes `url "{{cask-url.universal}}"` and a formula writes `url "{{url.macos_arm64}}"`. The renderer stops on a placeholder it has no value for, so a file never goes out with a blank in it.
 
 A formula that installs more than one binary writes `bin.install {{bins}}`. Its test block names the first one with `{{bin}}`, so a short template still has a single name to assert on.
 

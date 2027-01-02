@@ -364,19 +364,34 @@ export function templateValues(
     bins: declared.map((name) => `"${name}"`).join(", "),
     "token-env": manifest.release["token-env"] ?? "",
     url: {},
+    // a cask url has to carry the version stanza rather than the version, or brew audit
+    // reads it as a url that never changes and asks for sha256 :no_check
+    "cask-url": {},
     sha256: {},
     asset: {},
   }
 
   const url = values.url as Record<string, string>
+  const caskUrl = values["cask-url"] as Record<string, string>
   const sha = values.sha256 as Record<string, string>
   const assets = values.asset as Record<string, string>
   for (const [key, asset] of Object.entries(platforms)) {
     url[key] = asset.url
+    caskUrl[key] = versionedUrl(asset.url, version)
     sha[key] = asset.sha256
     assets[key] = asset.name
   }
   return values
+}
+
+/**
+ * Swaps the version in a url for the interpolation a cask reads at install time.
+ * @param url the url the release published
+ * @param version the version the url carries
+ * @returns the url with `#{version}` where the version was
+ */
+function versionedUrl(url: string, version: string): string {
+  return url.replaceAll(version, "#{version}")
 }
 
 /**
