@@ -46,6 +46,6 @@ class Sapphire < Formula
   end
 
   test do
-    assert_match "sapphire #{version}", shell_output("#{bin}/sapphire --version")
+    assert_match "sapphire version #{version}", shell_output("#{bin}/sapphire --version")
   end
 end

@@ -46,6 +46,6 @@ class Slice < Formula
   end
 
   test do
-    assert_match "slice #{version}", shell_output("#{bin}/slice --version")
+    assert_match "slice version #{version}", shell_output("#{bin}/slice --version")
   end
 end
