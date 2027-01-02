@@ -350,6 +350,19 @@ export class MemoryTap implements WritableTap {
   }
 
   /**
+   * Lists the files the tap holds in one directory.
+   * @param directory the directory inside the tap
+   * @returns the file names directly inside it
+   */
+  async listFiles(directory: string): Promise<string[]> {
+    const prefix = `${directory.replace(/\/$/, "")}/`
+    return [...this.files.keys()]
+      .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+      .map((path) => path.slice(prefix.length))
+      .sort()
+  }
+
+  /**
    * Writes a file and records the branch it went to.
    * @param path the path inside the tap
    * @param content the content to write

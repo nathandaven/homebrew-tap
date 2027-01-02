@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { AUTO_MERGE_CHECKS } from "./release.ts"
@@ -34,12 +34,28 @@ export class LocalTap implements WritableTap {
   }
 
   /**
+   * Lists the files in one directory of the checkout.
+   * @param directory the directory inside the tap
+   * @returns the file names, or an empty list when the directory is missing
+   */
+  async listFiles(directory: string): Promise<string[]> {
+    try {
+      const entries = await readdir(join(this.root, directory), { withFileTypes: true })
+      return entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
+    }
+  }
+
+  /**
    * Writes a file into the checkout when the tap was opened for writing.
+   * The branch and commit message the action needs go unused, because a local write commits nothing.
    * @param path the path inside the tap
    * @param content the utf8 content to write
    * @returns resolves once the file is written
    */
-  async writeFile(path: string, content: string): Promise<void> {
+  async writeFile(path: string, content: string, _options?: { branch: string; message: string }): Promise<void> {
     if (!this.write) throw new Error(`writing ${path} needs --write, and this run asked for a dry run`)
     const full = join(this.root, path)
     await mkdir(dirname(full), { recursive: true })

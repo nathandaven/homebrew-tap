@@ -12,8 +12,9 @@ The action reads what a project published, so a GoReleaser run, a `cargo dist` r
 4. Downloads the checksums file, and no platform binary. Each asset must carry a line in that file, and must agree with the digest the forge publishes when it has one. A missing asset or a disagreement stops the run before anything is written. `verify-bytes: true` adds a download and a hash of every asset. It exists for the day the checksums file is in doubt.
 5. Renders the template into the path the manifest names, either `Formula/<package>.rb` or `Casks/<package>.rb`.
 6. Compares the result with the file already on the tap. No difference means nothing to do. An older version than the tap carries stops the run, so a package only moves forward.
-7. Commits to `release/<package>-<version>`, and opens a pull request, or updates the one already open on that branch. The action owns this branch and resets it to the default branch before each changed run. Put review changes in the manifest or template, not in direct commits to the release branch.
-8. Turns on native squash auto-merge unless `auto-merge: false` was passed. GitHub merges once the checks pass.
+7. Rewrites the package list in `README.md`, the table between `<!-- packages:start -->` and `<!-- packages:end -->`, from every `packages/*.json` the tap holds. The install commands stay right without anyone typing them, and a tap with no readme keeps the one it has.
+8. Commits to `release/<package>-<version>`, and opens a pull request, or updates the one already open on that branch. The action owns this branch and resets it to the default branch before each changed run. Put review changes in the manifest or template, not in direct commits to the release branch.
+9. Turns on native squash auto-merge unless `auto-merge: false` was passed. GitHub merges once the checks pass.
 
 ## Inputs
 
@@ -143,6 +144,14 @@ node src/cli.ts --package go-template --tag v0.1.7 --write
 ```
 
 `--print` writes the rendered file to stdout. `--check` exits 1 on drift. `--write` updates the file. `--verify-bytes` adds the asset download and hash. The token comes from `RELEASE_TOKEN`, or `HOMEBREW_FORGEJO_TOKEN` when that is the only one set. Pass it through the environment, never on the command line.
+
+```bash
+node src/cli.ts --readme --print
+node src/cli.ts --readme --check
+node src/cli.ts --readme --write
+```
+
+`--readme` works on the package list instead of one package. It reads every manifest, renders the table, and leaves the rest of `README.md` alone. `--tap-name` names the tap the install commands spell out, `nathandaven/tap` by default. CI runs the `--check` form, so a manifest whose row never reached the readme fails the pull request.
 
 ## Working on the action
 

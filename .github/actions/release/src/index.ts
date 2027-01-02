@@ -3,6 +3,7 @@ import { appendFileSync } from "node:fs"
 import { GitHubTap } from "./github.ts"
 import { readBoolean, readInput, readRepository } from "./inputs.ts"
 import { createLogger, redact } from "./log.ts"
+import { tapNameFromRepository } from "./readme.ts"
 import { runRelease } from "./release.ts"
 import type { ReleaseResult } from "./release.ts"
 
@@ -66,6 +67,7 @@ async function main(): Promise<void> {
     releaseToken,
     autoMerge,
     verifyBytes,
+    tapName: tapNameFromRepository(tapRepository),
     log,
   })
 

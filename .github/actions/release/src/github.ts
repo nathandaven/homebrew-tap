@@ -10,6 +10,12 @@ interface FileDocument {
   sha?: string
 }
 
+/** One entry of a directory listing in the contents api */
+interface DirectoryEntry {
+  type?: string
+  name?: string
+}
+
 /** The ref lookup the branch api answers with */
 interface RefDocument {
   object?: { sha?: string }
@@ -282,6 +288,21 @@ export class GitHubTap implements WritableTap {
       content: Buffer.from(document.content, document.encoding === "base64" ? "base64" : "utf8").toString("utf8"),
       sha: document.sha ?? "",
     }
+  }
+
+  /**
+   * Lists one directory of the repository at its default branch.
+   * @param directory the directory inside the repository
+   * @returns the file names, or an empty list when the directory is missing
+   */
+  async listFiles(directory: string): Promise<string[]> {
+    const listing = await this.call<DirectoryEntry[] | DirectoryEntry>("GET", `/contents/${encodePath(directory)}`)
+    if (!listing) return []
+    const entries = Array.isArray(listing) ? listing : []
+    return entries
+      .filter((entry) => entry.type === "file" && entry.name !== undefined)
+      .map((entry) => entry.name as string)
+      .sort()
   }
 
   /**
