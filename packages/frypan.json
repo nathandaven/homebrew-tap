@@ -1,0 +1,29 @@
+{
+  "package": "frypan",
+  "kind": "formula",
+  "description": "Launcher and clipboard tool on the command line",
+  "homepage": "https://git.daven.cc/nathan/frypan",
+  "license": "MIT",
+  "bin": "frypan",
+  "target": {
+    "path": "Formula/frypan.rb",
+    "template": "packages/frypan.rb.template",
+    "class": "Frypan"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "frypan",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "frypan_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "frypan_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "frypan_{version}_linux_arm64.tar.gz",
+      "linux_intel": "frypan_{version}_linux_amd64.tar.gz"
+    }
+  }
+}

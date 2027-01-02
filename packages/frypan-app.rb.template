@@ -1,0 +1,27 @@
+cask "{{package}}" do
+  version "{{version}}"
+  sha256 "{{sha256.universal}}"
+
+  # the forgejo release is private, so the download only answers when a token rides along
+  token = ENV["{{token-env}}"].to_s
+  headers = token.empty? ? [] : ["Authorization: token #{token}"].freeze
+
+  url "{{url.universal}}",
+      headers: headers,
+      verified: "git.daven.cc/nathan/frypan/"
+
+  name "Frypan"
+  desc "{{description}}"
+  homepage "{{homepage}}"
+
+  app "Frypan.app"
+
+  uninstall quit: "cc.daven.frypan"
+
+  zap trash: [
+    "~/Library/Caches/frypan",
+    "~/Library/Preferences/cc.daven.frypan.plist",
+    "~/Library/LaunchAgents/cc.daven.frypan.plist",
+    "~/Library/Saved Application State/cc.daven.frypan.savedState",
+  ]
+end

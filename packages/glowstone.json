@@ -1,0 +1,29 @@
+{
+  "package": "glowstone",
+  "kind": "formula",
+  "description": "Obsidian-compatible vault client on the command line",
+  "homepage": "https://git.daven.cc/nathan/glowstone",
+  "license": "AGPL-3.0-or-later",
+  "bin": "glowstone",
+  "target": {
+    "path": "Formula/glowstone.rb",
+    "template": "packages/glowstone.rb.template",
+    "class": "Glowstone"
+  },
+  "release": {
+    "forge": "forgejo",
+    "host": "https://git.daven.cc",
+    "owner": "nathan",
+    "repo": "glowstone",
+    "token-env": "HOMEBREW_FORGEJO_TOKEN"
+  },
+  "assets": {
+    "checksums": "checksums.txt",
+    "platforms": {
+      "macos_arm64": "glowstone_{version}_darwin_arm64.tar.gz",
+      "macos_intel": "glowstone_{version}_darwin_amd64.tar.gz",
+      "linux_arm64": "glowstone_{version}_linux_arm64.tar.gz",
+      "linux_intel": "glowstone_{version}_linux_amd64.tar.gz"
+    }
+  }
+}
