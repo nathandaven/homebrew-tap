@@ -1,27 +1,27 @@
 # homebrew-tap
 
-Every formula and cask I ship, whether its release lives on a private Forgejo or on GitHub.
+this repo hold all of my released applications as taps. note that while this is a public tap, most of my applications are on local infra.
 
 ## Install
+
+trust: 
 
 ```bash
 brew tap nathandaven/tap
 brew trust nathandaven/tap
 ```
 
-Homebrew loads nothing from a third-party tap before it is trusted, so `brew trust` comes first. Reaching a package by its full name skips the tap step and trusts that one package on the way:
+Install something:
 
 ```bash
 brew install nathandaven/tap/<package>
 ```
 
-A package built from a private Forgejo release reads a token when it downloads, so export one with `read:repository` on that repository before the install:
+as I said, anything from forgejo needs a read token (`read:repository`), and to have access to the network. needed for `brew upgrade` of this tap also.
 
 ```bash
 export HOMEBREW_FORGEJO_TOKEN=...
 ```
-
-A `brew upgrade` needs the variable in that shell too.
 
 ## Packages
 
@@ -41,9 +41,9 @@ A `brew upgrade` needs the variable in that shell too.
 | [tmux-status-line](https://git.daven.cc/nathan/tmux-status-line) | Every tmux status line segment in one binary | `brew install nathandaven/tap/tmux-status-line` |
 <!-- packages:end -->
 
-Each row comes from `packages/<package>.json`, and a release rewrites the list above. Change a manifest rather than this file.
+## Development
 
-## Working on the tap
+- [`docs/adding-a-package.md`](docs/adding-a-package.md); how a new formula or cask is added and its checks
+- [`docs/release-action.md`](docs/release-action.md); action that is used by the applications' repos for release
+- [GoReleaser documentation](https://goreleaser.com/customization/builds/builders/): goreleaser is the recommended standard for releasing, supports go, rust, node, python, etc.
 
-- [`docs/adding-a-package.md`](docs/adding-a-package.md) is how a new formula or cask gets here, and the checks to run before you push.
-- [`docs/release-action.md`](docs/release-action.md) is the action that turns a forge release into the pull request behind each bump.
